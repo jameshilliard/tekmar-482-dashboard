@@ -307,10 +307,23 @@ class AnnotationTests(unittest.TestCase):
         row = gateway.feed.events[-1]
         self.assertTrue(row["ack"])
         self.assertTrue(row["early_start"])
+        self.assertFalse(gateway.feed.peers)
         self.assertEqual(row["hex"], "1230000135")
         self.assertEqual(row["escapes"], [13])
         field = row["layout"][3]["children"][-1]["children"][0]
         self.assertEqual((field["label"], field["end"]), ("RX flags", 16))
+
+    def test_raw_loss_marker_is_not_a_result_or_a_second_capture(self) -> None:
+        gateway = Gateway(ENDPOINT)
+        packet = Packet(1, bytes.fromhex("05 12 0300000000000000"))
+        before = len(gateway.feed.events)
+        gateway._wire(packet, False, literal_header=True, captures=False)
+        self.assertEqual(len(gateway.feed.events), before)
+        gateway._wire(packet, False, literal_header=True)
+        row = gateway.feed.events[-1]
+        self.assertEqual(row["direction"], "gap")
+        self.assertEqual(row["fields"], {"dropped": "3", "ports": [1, 4]})
+        self.assertEqual(row["layout"][3]["label"], "Raw capture")
 
     def test_truncated_uart_packet_is_visible_as_an_error(self) -> None:
         gateway = Gateway(ENDPOINT)

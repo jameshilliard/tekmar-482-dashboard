@@ -334,7 +334,11 @@ class Gateway:
         **meta: Any,
     ) -> None:
         decoded = frame.decoded
-        key = self.feed.observe(frame, decoded) if observed else None
+        key = (
+            self.feed.observe(frame, decoded)
+            if observed and frame.usable_for_state
+            else None
+        )
         if key and frame.message.name in {
             "AirGroupMemberStatus",
             "AirGroupMasterStatus",
@@ -505,7 +509,7 @@ class Gateway:
                         ],
                     )
                     return
-                if not tx and raw[0] in (0, 4) and not captures:
+                if not tx and raw[0] in (0, 4, 5) and not captures:
                     return  # Delivered once by the stream, which also accounts for gaps.
                 if not tx:
                     record = decode_raw_packet(packet)
@@ -520,6 +524,8 @@ class Gateway:
                         )
                     elif isinstance(record, InvalidCapture):
                         self._invalid(packet, record)
+                    elif isinstance(record, GatewayTraceGap):
+                        self._capture_gap(packet, record)
                     else:
                         self._raw_result(packet, record)
                     return
@@ -543,6 +549,39 @@ class Gateway:
             quality="partial",
             reason="Unrecognized TPCK packet type or service",
             **opaque(packet, literal_header=literal_header),
+        )
+
+    def _capture_gap(
+        self, packet: Packet, sample: GatewayTraceGap, stamp: int | None = None
+    ) -> None:
+        mask = field(1, "Affected ports", "envelope")
+        mask["bits"] = [{"hi": 7, "lo": 5, "label": "Reserved"}]
+        for p in range(4, -1, -1):
+            mask["bits"].append(
+                {
+                    "hi": p,
+                    "lo": p,
+                    "label": f"Port {p}",
+                    "meaning": "Affected" if p in sample.ports else "Unaffected",
+                }
+            )
+        self.feed.gap(
+            sample,
+            protocol="tn4",
+            hex=packet.data.hex(),
+            host_monotonic_ns=stamp,
+            **diagram(
+                packet,
+                group(
+                    "Raw capture" if packet.type == TYPE_TN4 else "Normal trace",
+                    [
+                        field(1, "Gap", "envelope"),
+                        mask,
+                        field(8, f"Dropped records: {sample.dropped}", "envelope"),
+                    ],
+                ),
+                literal_header=packet.type == TYPE_TN4,
+            ),
         )
 
     def _raw_result(self, packet: Packet, record: TxResult | PortError) -> None:
@@ -586,7 +625,7 @@ class Gateway:
                     packet,
                     frame,
                     "rx",
-                    observed=not bool(sample.flags & RxFlag.EARLY_START),
+                    observed=True,
                     prefix=self._prefix("RX", frame.port, frame.timestamp_ms),
                     gateway_ms=frame.timestamp_ms,
                     host_monotonic_ns=stamp,
@@ -613,38 +652,7 @@ class Gateway:
             elif isinstance(sample, InvalidCapture):
                 self._invalid(packet, sample, host_monotonic_ns=stamp)
             elif isinstance(sample, GatewayTraceGap):
-                mask = field(1, "Affected ports", "envelope")
-                mask["bits"] = [{"hi": 7, "lo": 5, "label": "Reserved"}]
-                for p in range(4, -1, -1):
-                    mask["bits"].append(
-                        {
-                            "hi": p,
-                            "lo": p,
-                            "label": f"Port {p}",
-                            "meaning": "Affected"
-                            if p in sample.ports
-                            else "Unaffected",
-                        }
-                    )
-                self.feed.gap(
-                    sample,
-                    protocol="tn4",
-                    hex=packet.data.hex(),
-                    host_monotonic_ns=stamp,
-                    **diagram(
-                        packet,
-                        group(
-                            "Normal trace",
-                            [
-                                field(1, "Gap", "envelope"),
-                                mask,
-                                field(
-                                    8, f"Dropped records: {sample.dropped}", "envelope"
-                                ),
-                            ],
-                        ),
-                    ),
-                )
+                self._capture_gap(packet, sample, stamp)
             elif packet.type == TYPE_NORMAL_TRACE:
                 known = not packet.data or packet.data[0] in (0, 1, 4, 5)
                 self.feed.publish(
@@ -666,7 +674,12 @@ class Gateway:
     async def _raw_frames(self, raw: BridgeStream) -> None:
         while True:
             record = await raw.read()
-            if isinstance(record, CaptureGap):
+            if isinstance(record, GatewayTraceGap):
+                body = bytes([5, record.port_mask]) + record.dropped.to_bytes(
+                    8, "little"
+                )
+                self._capture_gap(Packet(TYPE_TN4, body), record)
+            elif isinstance(record, CaptureGap):
                 self.feed.gap(record)
             elif isinstance(record, NativeFrame):
                 prefix = bytes((0, record.port)) + record.timestamp_ms.to_bytes(
