@@ -327,16 +327,14 @@ def create_app(
             while (await ws.receive())["type"] != "websocket.disconnect":
                 pass  # No commands are accepted over the monitoring socket.
 
-        tasks = [asyncio.create_task(stream()), asyncio.create_task(disconnect())]
         try:
-            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
-                task.result()
-        except (WebSocketDisconnect, OSError):
+            async with asyncio.TaskGroup() as group:
+                sender = group.create_task(stream())
+                try:
+                    await disconnect()
+                finally:
+                    sender.cancel()
+        except* (WebSocketDisconnect, OSError):
             pass
-        finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
 
     return app
