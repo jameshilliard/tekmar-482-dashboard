@@ -348,16 +348,25 @@ class Gateway:
         header, payload = native_spans(frame, decoded)
         quality, why = native_quality(frame, decoded, payload)
         if frame.rx_flags is not None:
+            extended = packet.type == TYPE_TN4
+            if extended and frame.rx_flags & RxFlag.LOCAL_ECHO:
+                direction = "tx"
+                prefix[0] = field(1, "TX echo", "service")
+                meta.update(
+                    local_echo=True, notice="Gateway observed its own transmission"
+                )
             meta.update(
                 ack=bool(frame.rx_flags & RxFlag.ACK),
                 early_start=bool(frame.rx_flags & RxFlag.EARLY_START),
             )
             flags = field(1, "RX flags", "envelope")
             flags["bits"] = [
-                {"hi": 7, "lo": 2, "label": "Reserved"},
+                {"hi": 7, "lo": 3 if extended else 2, "label": "Reserved"},
                 {"hi": 1, "lo": 1, "label": "Early start"},
                 {"hi": 0, "lo": 0, "label": "ACK"},
             ]
+            if extended:
+                flags["bits"].insert(1, {"hi": 2, "lo": 2, "label": "Local TX echo"})
             trailer = [flags]
         parts = [group("Record", prefix, column="record"), header, payload]
         if trailer:
@@ -370,6 +379,7 @@ class Gateway:
             meta["notice"] = "Frame started before the minimum interframe gap"
         elif (
             frame.message.name == "NetworkError"
+            and not meta.get("local_echo")
             and frame.message.payload
             and frame.message.payload[0]
         ):

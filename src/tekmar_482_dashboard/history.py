@@ -36,6 +36,7 @@ _SUMMARY_KEYS = (
     "outcome",
     "ack",
     "early_start",
+    "local_echo",
     "gateway_ms",
     "origin",
     "bit_count",
@@ -202,7 +203,8 @@ class _Minute:
         counters = self.counts.setdefault(port, Counter())
         counters[metric] += 1
         if layer == "tn4" and direction == "tx":
-            counters["tx_" + str(row.get("outcome", "unknown"))] += 1
+            outcome = "echo" if row.get("local_echo") else row.get("outcome", "unknown")
+            counters["tx_" + str(outcome)] += 1
         if layer == "host" and direction == "host_rx" and "status" in fields:
             counters["raw_" + str(fields["status"])] += 1
 

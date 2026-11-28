@@ -12,6 +12,7 @@ from tekmar_482 import (
     GatewayEndpoint,
     GatewayTraceGap,
     NativeFrame,
+    NativeMessage,
     NativePath,
     NormalTrace,
     NormalTraceState,
@@ -36,6 +37,72 @@ ENDPOINT = GatewayEndpoint.tcp("192.0.2.1", 3001)
 
 
 class FeedTests(unittest.TestCase):
+    def capture(
+        self,
+        gateway: Gateway,
+        path: NativePath,
+        mid: int,
+        payload: bytes,
+        flags: int = 0,
+    ) -> None:
+        body = NativeMessage(mid, path.address, payload).to_bytes()
+        packet = Packet(1, bytes([0, path.port]) + bytes(4) + body + bytes([flags]))
+        gateway._wire(packet, False, literal_header=True)
+
+    def test_replacement_clears_details_without_erasing_trace(self) -> None:
+        gateway = Gateway(ENDPOINT)
+        feed = gateway.feed
+        path = NativePath(1, 0x23, 5)
+
+        def identify(number: int) -> None:
+            self.capture(
+                gateway,
+                path,
+                0x2E7,
+                bytes.fromhex("000027") + number.to_bytes(3, "little") + b"\x01",
+            )
+
+        identify(104103)
+        self.capture(gateway, path, 0x2E7, bytes.fromhex("4b0003 3412"))
+        register_seq = feed.seq
+        key = feed.events[-1]["peer"]
+        identify(104103)
+        self.assertIn("0x4b", feed.peers[key]["blocks"])
+        identify(104104)
+        self.assertEqual(feed.peers[key]["model"], "403")
+        self.assertEqual(set(feed.peers[key]["blocks"]), {"0x00"})
+        self.assertEqual(feed.peers[key]["count"], 1)
+        self.assertEqual(feed.history.frame(register_seq)["record"]["peer"], key)
+
+    def test_move_retires_both_assignments_but_not_duplicate_notice(self) -> None:
+        gateway = Gateway(ENDPOINT)
+        old, new = NativePath(1, 0x23, 5), NativePath(1, 0x23, 6)
+        block = bytes.fromhex("4b0003 3412")
+        for path in (old, new):
+            self.capture(gateway, path, 0x2E7, block)
+        move = bytes([old.subnet, old.node])
+        self.capture(gateway, new, 0x3E7, move)
+        key = gateway.feed.events[-1]["peer"]
+        self.assertEqual(set(gateway.feed.peers), {key})
+        self.assertNotIn("blocks", gateway.feed.peers[key])
+        self.capture(gateway, new, 0x2E7, block)
+        self.capture(gateway, new, 0x3E7, move)
+        self.assertIn("0x4b", gateway.feed.peers[key]["blocks"])
+
+    def test_extended_raw_local_echo_is_tx_not_a_peer(self) -> None:
+        gateway = Gateway(ENDPOINT)
+        path = NativePath(3, 0x23, 5)
+        identity = bytes.fromhex("00003f 8e9a01 c60402")
+        self.capture(gateway, path, 0x2E7, identity, 5)
+        feed = gateway.feed
+        echo = feed.events[-1]
+        self.assertEqual(echo["direction"], "tx")
+        self.assertTrue(feed.history.frame(echo["seq"])["record"]["local_echo"])
+        self.assertFalse(feed.peers or echo["peer"] or echo["endpoints"].get("from"))
+        self.capture(gateway, path, 0x2E7, identity)
+        self.assertTrue(feed.peers)
+        self.assertEqual((feed.ports[3]["rx"], feed.ports[3]["tx"]), (1, 1))
+
     def test_bit_meanings_belong_to_the_correct_thermostat_byte_and_range(self) -> None:
         for status, expected in ((0x13, "Occupied (2-event)"), (0x1F, "unknown")):
             body = (

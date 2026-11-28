@@ -28,7 +28,7 @@ tekmar-482-dashboard = "tekmar_482_dashboard.main:main"
 Repository = "https://github.com/jameshilliard/tekmar-482-dashboard"
 
 [tool.uv.sources]
-tekmar-482 = { git = "https://github.com/jameshilliard/tekmar-482.git", rev = "7ba00096cf4baef5734fbd66515b89d413b00a91" }
+tekmar-482 = { git = "https://github.com/jameshilliard/tekmar-482.git", rev = "f96e9e1f9f1fe2429eecafec641c73487a080629" }
 
 [dependency-groups]
 dev = ["httpx", "ruff", "mypy", "pre-commit"]

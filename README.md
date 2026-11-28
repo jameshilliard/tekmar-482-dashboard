@@ -83,9 +83,14 @@ trace ports are selected by default. Raw mode defaults to passive capture
 without link acknowledgments. A native source address is not, on its own,
 a confirmed physical device or model. In Normal mode, capable firmware
 can request a source's product identity without changing its settings.
+When an address moves or identifies as a different device, its previous
+settings and register values are removed from the current peer details.
+Earlier frames remain available in trace history.
 
 Mixed and Trace use separate tN4, tRPC and Gateway tabs with independent
 scroll positions. RX and TX are relative to the 482 on the selected link.
+Extended Raw labels the gateway's own on-bus echo as TX. It is not a
+device reply and cannot create a peer or update its settings.
 Click an endpoint or use **End device** to filter by a source or explicit
 destination. A bus-wide broadcast is not attributed to individual devices.
 Open a device icon for its complete configuration and available controls.

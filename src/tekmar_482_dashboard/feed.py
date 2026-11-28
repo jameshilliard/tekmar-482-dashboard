@@ -22,6 +22,7 @@ from tekmar_482 import (
 from tekmar_482._native_payloads.layouts import BLOCK_SELECTORS
 from tekmar_482.units import degh_to_fahrenheit
 
+from .endpoints import native_key
 from .history import History
 from .wire_layout import Values
 
@@ -72,10 +73,13 @@ class Feed:
         self.reset_sources()
 
     def reset_sources(self) -> None:
-        self.native = NativeState()
         self.inventory: dict[int, Row] = {}
         self.peers: dict[str, Row] = {}
+        self.native = NativeState(on_invalidate=self._discard_peer)
         self.counters.clear()
+
+    def _discard_peer(self, path: NativePath) -> None:
+        self.peers.pop(native_key(path.port, path.subnet, path.node), None)
 
     def publish(self, layer: str, direction: str, name: str, **detail: Any) -> Row:
         self.seq += 1
@@ -141,7 +145,7 @@ class Feed:
 
     def observe(self, frame: NativeFrame, decoded: Values) -> str:
         path = NativePath.from_frame(frame)
-        key = f"{path.port}:{path.subnet:02X}:{path.node:02X}"
+        key = native_key(path.port, path.subnet, path.node)
         changes = self.native.observe(frame)
         peer = self.peers.setdefault(
             key,
@@ -168,9 +172,7 @@ class Feed:
                 f"{block:#04x}" + (f" / {selector}" if selector is not None else "")
             ] = decoded
         for changed in set((*changes, path)):
-            row = self.peers.get(
-                f"{changed.port}:{changed.subnet:02X}:{changed.node:02X}"
-            )
+            row = self.peers.get(native_key(changed.port, changed.subnet, changed.node))
             if row is None:
                 continue
             identity = self.native.identity(changed)
