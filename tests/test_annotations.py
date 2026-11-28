@@ -14,9 +14,15 @@ from tekmar_482_dashboard.endpoints import native_endpoints, trpc_endpoints
 from tekmar_482_dashboard.gateway import Gateway
 from tekmar_482_dashboard.native_layout import native_spans
 from tekmar_482_dashboard.trace_view import management_fields, native_quality
-from tekmar_482_dashboard.wire_layout import diagram, field, group, opaque
+from tekmar_482_dashboard.wire_layout import Span, diagram, field, group, opaque
 
 from .test_dashboard import ENDPOINT
+
+
+def annotated_native(message_id: int, payload: bytes) -> tuple[NativeFrame, Span]:
+    message = NativeMessage(message_id, NativeAddress(0x42, 7), payload)
+    frame = NativeFrame(3, 0, message.to_bytes())
+    return frame, native_spans(frame, frame.decoded)[1]
 
 
 class AnnotationTests(unittest.TestCase):
@@ -147,6 +153,99 @@ class AnnotationTests(unittest.TestCase):
                     self.assertEqual(
                         native_quality(frame, frame.decoded, contents)[0], "partial"
                     )
+
+    def test_shutdown_and_lock_bits_with_zero_reserved_bits(self) -> None:
+        for ident, sample, reserved_low, expected in [
+            (
+                0x30F,
+                0x15,
+                5,
+                [
+                    ("Away", "Active"),
+                    ("Sleep", "Inactive"),
+                    ("Occupied", "Active"),
+                    ("Unoccupied", "Inactive"),
+                    ("Wake", "Active"),
+                ],
+            ),
+            (0x2EF, 0x02, 2, [("Address lock", "Locked"), ("Access lock", "Unlocked")]),
+        ]:
+            with self.subTest(ident=ident):
+                frame, payload = annotated_native(ident, bytes([sample]))
+                self.assertEqual(
+                    native_quality(frame, frame.decoded, payload)[0], "good"
+                )
+                self.assertNotIn("notes", payload)
+                (status,) = payload["children"]
+                reserved, *flags = status["bits"]
+                self.assertEqual(
+                    reserved,
+                    {
+                        "label": "Reserved",
+                        "hi": 7,
+                        "lo": reserved_low,
+                        "coverage": "unused",
+                    },
+                )
+                self.assertEqual([(b["label"], b["meaning"]) for b in flags], expected)
+                self.assertEqual(
+                    [(b["hi"], b["lo"]) for b in flags],
+                    [(i, i) for i in reversed(range(reserved_low))],
+                )
+
+    def test_stage_commands_show_the_five_byte_selection_and_its_targets(self) -> None:
+        for ident in (0x35F, 0x397, 0x39F, 0x3A7, 0x3AF, 0x3B7, 0x3BF):
+            with self.subTest(ident=ident):
+                frame, payload = annotated_native(
+                    ident, bytes.fromhex("52 ab 81 02 80")
+                )
+                self.assertEqual(
+                    native_quality(frame, frame.decoded, payload)[0], "good"
+                )
+                subnet, output, mask = payload["children"]
+                self.assertEqual([s["size"] for s in (subnet, output, mask)], [1, 1, 3])
+                self.assertEqual(subnet["label"], "target subnet: 82")
+                self.assertEqual(
+                    [
+                        (b["label"], b["hi"], b["lo"], b["meaning"])
+                        for b in output["bits"]
+                    ],
+                    [("Stage", 7, 7, "1"), ("Output level", 6, 0, "43")],
+                )
+                self.assertEqual(mask["label"], "target nodes mask: 0x800281 (LE)")
+                self.assertNotIn("notes", payload)
+                self.assertEqual(
+                    native_endpoints(frame, frame.decoded, received=True),
+                    {
+                        "from": ["3:42:07"],
+                        "to": ["3:52:01", "3:52:08", "3:52:0A", "3:52:18"],
+                    },
+                )
+
+    def test_reserved_bits_extensions_and_short_masks_are_not_fully_decoded(
+        self,
+    ) -> None:
+        for ident in (0x2EF, 0x30F):
+            with self.subTest(ident=ident):
+                frame, payload = annotated_native(ident, b"\x80")
+                self.assertEqual(
+                    native_quality(frame, frame.decoded, payload)[0], "partial"
+                )
+                self.assertEqual(
+                    payload["children"][0]["bits"][0]["coverage"], "unknown"
+                )
+        for ident, raw in ((0x22F, bytes(12)), (0x39F, bytes(6))):
+            with self.subTest(ident=ident):
+                frame, payload = annotated_native(ident, raw)
+                self.assertEqual(frame.decoded["extension_hex"], "00")
+                self.assertEqual(
+                    native_quality(frame, frame.decoded, payload)[0], "partial"
+                )
+                self.assertEqual(payload["children"][-1]["coverage"], "unknown")
+        frame, payload = annotated_native(0x397, bytes(4))
+        self.assertEqual(native_quality(frame, frame.decoded, payload)[0], "error")
+        self.assertEqual(payload["children"][-1]["coverage"], "invalid")
+        self.assertNotIn("to", native_endpoints(frame, frame.decoded, received=True))
 
     def test_escapes_belong_to_one_nested_field_in_wire_order(self) -> None:
         frame = diagram(

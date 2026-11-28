@@ -16,23 +16,11 @@ def native_endpoints(
     paths = (
         {"from": [native_key(frame.port, frame.subnet, frame.node)]} if received else {}
     )
-    subnet = fields.get("target_subnet")
-    if not isinstance(subnet, int) or "truncated" in fields:
-        return paths
-    if frame.message.name == "BlockRequest" and isinstance(
-        mask := fields.get("target_nodes_mask"), str
+    if (
+        "truncated" not in fields
+        and (targets := frame.message.destination_nodes) is not None
     ):
-        paths["to"] = [
-            native_key(frame.port, subnet, n)
-            for n in range(1, 32)
-            if int(mask, 16) & (1 << (n - 1))
-        ]
-    elif (
-        frame.message.name == "BlockUpdate"
-        and isinstance(n := fields.get("target_node"), int)
-        and n
-    ):
-        paths["to"] = [native_key(frame.port, subnet, n)]
+        paths["to"] = [native_key(frame.port, a.subnet, a.node) for a in targets]
     return paths
 
 

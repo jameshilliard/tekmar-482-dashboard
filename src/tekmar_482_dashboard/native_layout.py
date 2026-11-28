@@ -2,10 +2,10 @@
 
 from dataclasses import dataclass
 
-from tekmar_482 import NativeFrame
+from tekmar_482 import NativeFrame, StageCommand
 from tekmar_482._native_payloads import block_fields, control_words
 from tekmar_482._native_payloads.codec import SETBACK
-from tekmar_482._native_payloads.layouts import FIXED_BLOCKS
+from tekmar_482._native_payloads.layouts import FIXED_BLOCKS, SETPOINT_FIELDS
 
 from .wire_layout import Bit, Span, Values, group, span
 
@@ -44,6 +44,12 @@ def air_status(side: str = "") -> Packed:
 WATER = flags("Water subnet", ("Bus", 3), ("Control", 5))
 NODE = flags("Destination", ("Node", 5), ("Flags", 3))
 SUPPORT = flags("Supported slots", *((f"Slot {i + 1}", 1) for i in range(8)))
+WWSD = flags(
+    "Warm-weather shutdown",
+    *((name.capitalize(), 1) for name in SETPOINT_FIELDS),
+    ("Reserved", 3),
+)
+STAGE_OUTPUT = flags("Stage output", ("Output level", 7), ("Stage", 1))
 
 _STATES = {
     "Enabled": ("Disabled", "Enabled"),
@@ -65,6 +71,8 @@ _STATES = {
 def bit_meaning(name: str, field: Packed, value: int, width: int) -> str | None:
     if field is SUPPORT:
         return "Supported" if value else "Not reported"
+    if field is WWSD and width == 1:
+        return "Active" if value else "Inactive"
     if (field is STATUS and name == "Setback") or (
         field.label in {"Air status", "Heat status", "Cool status"}
         and name == "Schedule"
@@ -186,8 +194,9 @@ SIMPLE: dict[str, tuple[Field, ...]] = {
         flags("Previous group", ("Group", 5), ("Reserved", 2), ("Master", 1)),
     ),
     "CycleLengthRequest": ("air_group_id", "requested_length"),
+    "WWSDStatus": (WWSD,),
     "NetworkLock": (
-        flags("Locks", ("Access lock", 1), ("Address lock", 1), ("Unmapped", 6)),
+        flags("Locks", ("Access lock", 1), ("Address lock", 1), ("Reserved", 6)),
     ),
     "SecureGatewayAccess": (
         flags("Access", ("Request", 1), ("Open", 1), ("Unmapped", 6)),
@@ -274,6 +283,8 @@ def block_slots(block: int, mask: int, length: int, *, report: bool) -> list[Fie
 
 def payload_layout(frame: NativeFrame, fields: Values) -> list[Field]:
     msg, raw = frame.message.name, frame.message.payload
+    if frame.message_id in StageCommand:
+        return ["target_subnet", STAGE_OUTPUT, ("target_nodes_mask", 3)]
     if msg in ("BlockReport", "BlockUpdate"):
         if msg == "BlockReport" and len(raw) >= 3:
             return [
