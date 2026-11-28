@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import math
+from collections.abc import Callable
 from typing import Any
+from uuid import uuid4
 
 from tekmar_482 import (
+    AddressRevisions,
     AvailableInfo,
+    ConnectionClosedError,
     DeviceAttributeBit,
     DeviceMode,
     DiscoveredDevice,
     GatewaySnapshot,
+    InventoryDrainTimeoutError,
     Tekmar482Client,
     Tekmar482State,
     ThaSetback,
@@ -22,6 +27,9 @@ from tekmar_482.state import MessageApplyResult
 from tekmar_482.units import degh_to_fahrenheit
 
 from .feed import Feed, Row, data
+
+_RETRY_INITIAL = 2
+_RETRY_MAX = 60
 
 
 def controls(device: DiscoveredDevice) -> list[str]:
@@ -43,6 +51,10 @@ class Inventory:
         self.feed = feed
         self.devices: dict[int, DiscoveredDevice] = {}
         self.state: Tekmar482State | None = None
+        self._topology = AddressRevisions()
+        self._link_error: ConnectionClosedError | InventoryDrainTimeoutError | None = (
+            None
+        )
         self.dirty = asyncio.Event()
         self._seen: set[str] = set()
         self.read_lock = asyncio.Lock()
@@ -54,21 +66,48 @@ class Inventory:
 
     async def watch(self, client: Tekmar482Client) -> None:
         # A cold gateway may have no tHA inventory until its first native reports.
+        delay = _RETRY_INITIAL
         while True:
             self.dirty.clear()
-            await self.refresh(client)
-            await self.dirty.wait()
-            await asyncio.sleep(2)
+            if await self.refresh(client):
+                delay = _RETRY_INITIAL
+                await self.dirty.wait()
+                await asyncio.sleep(2)
+            else:
+                await asyncio.sleep(delay)
+                delay = min(_RETRY_MAX, delay * 2)
 
-    def observe(self, packet: TrpcPacket, command: TrpcCommand | None) -> None:
+    def _retire(self, addresses: set[int], discard: Callable[[set[int]], None]) -> None:
+        discard(addresses)
+        if self.state is not None:
+            self.state.invalidate_devices(addresses)
+        for address in addresses:
+            self.devices.pop(address, None)
+            self.feed.inventory.pop(address, None)
+
+    def observe(
+        self,
+        discard: Callable[[set[int]], None],
+        packet: TrpcPacket,
+        command: TrpcCommand | None,
+    ) -> None:
+        if moved := self._topology.observe(packet):
+            self._retire(moved, discard)
+            self.dirty.set()
+            self.feed.state(
+                "Device addresses changed", inventory="awaiting rediscovery"
+            )
+            return
+        address = packet.get("address")
+        if address is not None and address not in self.devices:
+            return
         if (
             self.state is not None
             and self.state.apply_message_result(packet, command)
             is MessageApplyResult.CHANGED
+            and address is not None
         ):
-            address = packet.get("address")
-            if address is not None:
-                self._runtime(address)
+            self._runtime(address)
 
     def _runtime(self, address: int) -> None:
         if self.state is None or (runtime := self.state.runtime(address)) is None:
@@ -84,36 +123,48 @@ class Inventory:
                 else None
             )
 
-    async def refresh(self, client: Tekmar482Client) -> None:
+    async def refresh(self, client: Tekmar482Client) -> bool:
         async with self.read_lock:
-            await self._refresh(client)
+            if self._link_error is not None:
+                raise self._link_error
+            return await self._refresh(client)
 
-    async def _refresh(self, client: Tekmar482Client) -> None:
+    async def _refresh(self, client: Tekmar482Client) -> bool:
         try:
+            revision = self._topology.revision
             self.feed.status["inventory"] = "reading metadata"
             discovery = await client.discover(
                 timeout=60, manage_reporting=False, setback_enable=None
             )
-            previous = self.devices
-            self.devices = {d.address: d for d in discovery.devices}
+            found = {d.address: d for d in discovery.devices}
+            if retired := {a for a, d in self.devices.items() if found.get(a) != d}:
+                self._retire(retired, client.session.discard_device_updates)
+            self.feed.state("Inventory received", inventory="reading configuration")
+            records = await client.poll_devices(
+                discovery.devices,
+                protocol_version=discovery.gateway.protocol_version,
+                timeout=2,
+                include_setbacks=True,
+            )
+            # A move during either await needs a later scan, even for the same model.
+            moved = self._topology.changed_since(revision)
+            self.state = Tekmar482State(
+                discovery, AvailableInfo(GatewaySnapshot(discovery.gateway), records)
+            )
+            self.state.invalidate_devices(moved)
+            self.devices = {a: d for a, d in found.items() if a not in moved}
             self.feed.inventory = {
                 d.address: {
                     "key": f"tha:{d.address}",
+                    "owner": self.feed.inventory[d.address]["owner"]
+                    if d.address in self.feed.inventory
+                    else uuid4().hex,
                     "updated_seq": self.feed.seq + 1,
                     "address": d.address,
                     "port": d.address_parts[0],
                     "model": d.model,
                     "family": d.kind.value if d.kind else None,
                     "settings": {},
-                    **(
-                        {
-                            k: v
-                            for k, v in self.feed.inventory.get(d.address, {}).items()
-                            if k in {"settings", "raw_settings", "temperature_f"}
-                        }
-                        if previous.get(d.address) == d
-                        else {}
-                    ),
                     "metadata": data(d),
                     "capabilities": {
                         b.name.lower(): d.attributes.supports(b)
@@ -126,34 +177,28 @@ class Inventory:
                     "fan_step": d.fan_percent_step,
                     "setback_events": d.setback_events,
                 }
-                for d in discovery.devices
+                for d in self.devices.values()
             }
-            self.feed.status["inventory"] = "reading configuration"
-            self.feed.publish(
-                "system",
-                "info",
-                "Inventory received",
-                fields={"devices": len(self.devices)},
-            )
-            records = await client.poll_devices(
-                discovery.devices,
-                protocol_version=discovery.gateway.protocol_version,
-                timeout=2,
-                include_setbacks=True,
-            )
-            self.state = Tekmar482State(
-                discovery, AvailableInfo(GatewaySnapshot(discovery.gateway), records)
-            )
             for address in self.devices:
                 self._runtime(address)
-            self.feed.status["inventory"] = "ready"
+            self.feed.status["inventory"] = "awaiting rediscovery" if moved else "ready"
             self.feed.publish(
                 "system",
                 "info",
                 "Configuration received",
                 fields={"devices": len(records)},
             )
+            return True
+        except (ConnectionClosedError, InventoryDrainTimeoutError) as err:
+            # The connection owner must restart the session. A new inventory
+            # on this stream could consume the previous walk's late replies.
+            self._link_error = err
+            self._retire(set(self.devices), client.session.discard_device_updates)
+            self.dirty.set()
+            self.feed.state("Inventory needs a new connection", inventory="incomplete")
+            raise
         except Exception as err:
+            self.dirty.set()
             self.feed.status["inventory"] = "incomplete"
             self.feed.publish(
                 "system",
@@ -161,6 +206,7 @@ class Inventory:
                 "Inventory incomplete",
                 fields={"reason": str(err) or type(err).__name__},
             )
+            return False
 
     async def set(self, client: Tekmar482Client, values: Row) -> Any:
         address = int(values["address"])
@@ -168,6 +214,8 @@ class Inventory:
         param = values["setting"]
         if device is None or param not in controls(device):
             raise ValueError("Setting is not supported by the discovered device")
+        if values.get("owner") != self.feed.inventory[address]["owner"]:
+            raise ValueError("Device ownership changed; review the setting again")
         value = values["value"]
         if param in {"fan", "humidity_min", "humidity_max"} and type(value) is not int:
             raise ValueError("Percentage must be a whole number")

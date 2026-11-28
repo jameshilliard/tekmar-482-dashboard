@@ -266,6 +266,7 @@ class Feed:
                     for k in (
                         "key",
                         "address",
+                        "owner",
                         "controls",
                         "settings",
                         "fan_step",
@@ -281,6 +282,7 @@ class Feed:
                     for k in (
                         "key",
                         "address",
+                        "owner",
                         "model",
                         "family",
                         "port",

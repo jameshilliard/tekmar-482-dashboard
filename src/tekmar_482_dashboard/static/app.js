@@ -634,6 +634,7 @@ function settingForm(d) {
       values: {
         address: d.address,
         setting: setting.value,
+        owner: d.owner,
         setback: Number(slot.value),
         value: setting.value === "mode" ? mode.value : value,
       },
@@ -645,7 +646,7 @@ $("#refresh-devices").onclick = () => review({ name: "inventory-read" });
 function climateDevices() {
   const select = $("#climate-device"),
     ds = state.devices.filter((d) => d.controls?.length);
-  const sig = ds.map((d) => [d.key, d.model]).join("|");
+  const sig = ds.map((d) => [d.key, d.owner]).join("|");
   if (select.dataset.items === sig) return;
   const old = select.value;
   choose(
@@ -981,10 +982,12 @@ function review(payload) {
     return;
   }
   pending = { ...payload, confirmed: true };
+  const settings = { ...payload.values };
+  delete settings.owner;
   $("#review").replaceChildren(
     facts({
       operation: payload.name,
-      ...payload.values,
+      ...settings,
       ...(payload.args?.length ? { arguments: payload.args.join(" ") } : {}),
     }),
   );

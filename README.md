@@ -151,8 +151,12 @@ tool results as local telemetry and share them only with trusted clients.
 ## Controls and privacy
 
 Monitoring reads inventory and configuration; it does not set connected
-device parameters. Review and confirm a control operation before it is
-sent. Some exclusive client tools briefly suspend capture. Raw frames,
+device parameters. A failed scan retries with capped backoff; a successful
+scan waits for topology changes. A thermostat address move retires controls
+at both addresses until rediscovery. Setting confirmations are bound to the
+discovered owner, so reopen an old form after a move or reconnect.
+Review and confirm a control operation before it is sent. Some exclusive
+client tools briefly suspend capture. Raw frames,
 register edits and schedules use value pickers instead of text commands.
 Raw payload length is calculated from the selected bytes. Firmware updates
 require a client installed from a firmware-bearing source

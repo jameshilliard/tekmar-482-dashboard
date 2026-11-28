@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Coroutine
 from contextlib import AsyncExitStack, suppress
+from functools import partial
 from typing import Any
 
 from tekmar_482 import (
@@ -223,7 +224,11 @@ class Gateway:
             stack.enter_context(client.session.trace_packets(trace))
         self.client = client
         stack.enter_context(self.compat.attach(client))
-        stack.enter_context(client.session.observe_messages(self.inventory.observe))
+        stack.enter_context(
+            client.session.observe_messages(
+                partial(self.inventory.observe, client.session.discard_device_updates)
+            )
+        )
         async with asyncio.TaskGroup() as tasks:
             identify = (
                 tasks.create_task(
