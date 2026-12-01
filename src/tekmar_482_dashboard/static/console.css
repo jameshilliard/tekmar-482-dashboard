@@ -47,10 +47,22 @@
   font-size: 0.88rem;
   overflow-wrap: anywhere;
 }
+.device-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+}
 .device-text small,
 .reading {
   font: 0.72rem/1.5 var(--mono);
   color: #52645f;
+}
+.device-text .device-version {
+  color: #385b70;
+  font: 600 0.8rem/1.4 var(--mono);
+  white-space: nowrap;
 }
 .reading {
   color: #246949;

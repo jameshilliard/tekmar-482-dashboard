@@ -188,6 +188,7 @@ class Feed:
             row.update(
                 updated_seq=self.seq + 1,
                 model=product.model if product else None,
+                software_version=identity.software_version if identity else None,
                 family=product.family
                 if product
                 else "snowmelt"
@@ -285,6 +286,7 @@ class Feed:
                         "owner",
                         "model",
                         "family",
+                        "software_version",
                         "port",
                         "temperature_f",
                         "controls",
@@ -304,6 +306,7 @@ class Feed:
                         "last",
                         "model",
                         "family",
+                        "software_version",
                         "address",
                         "message",
                         "temperature_f",

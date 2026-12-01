@@ -27,13 +27,20 @@ from tekmar_482_dashboard.app import create_app
 from tekmar_482_dashboard.devices import Inventory, controls
 from tekmar_482_dashboard.feed import Feed
 from tekmar_482_dashboard.gateway import Gateway
-from tekmar_482_dashboard.main import operator_key
+from tekmar_482_dashboard.main import default_baudrate, operator_key
 from tekmar_482_dashboard.native_layout import native_spans
 from tekmar_482_dashboard.operations import arguments, display_result
 from tekmar_482_dashboard.trace_view import native_quality, trpc_quality, trpc_spans
 from tekmar_482_dashboard.wire_layout import diagram, group
 
 ENDPOINT = GatewayEndpoint.tcp("192.0.2.1", 3001)
+
+
+class LaunchDefaultsTests(unittest.TestCase):
+    def test_custom_serial_uses_verified_high_baud_only(self) -> None:
+        self.assertEqual(default_baudrate(vendor=False, serial=True), 187500)
+        self.assertEqual(default_baudrate(vendor=True, serial=True), 9600)
+        self.assertEqual(default_baudrate(vendor=False, serial=False), 9600)
 
 
 class FeedTests(unittest.TestCase):
@@ -234,6 +241,8 @@ class FeedTests(unittest.TestCase):
         feed.gap(GatewayTraceGap(2, 1 << 1))
         self.assertEqual(list(feed.peers), [keys[1]])
         self.assertEqual(feed.peers[keys[1]]["model"], "654")
+        self.assertEqual(feed.peers[keys[1]]["software_version"], "J1226C")
+        self.assertEqual(feed.snapshot()["peers"][0]["software_version"], "J1226C")
         self.assertEqual(feed.native.paths, (NativePath(3, 0x35, 7),))
         self.assertEqual(feed.events[-1]["fields"]["ports"], [1])
         feed.gap(CaptureGap(1))

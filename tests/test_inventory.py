@@ -48,6 +48,20 @@ class InventoryTests(unittest.IsolatedAsyncioTestCase):
             None,
         )
 
+    async def test_inventory_exposes_j_software_version(self) -> None:
+        device = DiscoveredDevice(101, type_code=107201, version=123402)
+        self.client.discover.return_value = DiscoveryResult(
+            self.discovery.gateway, (device,)
+        )
+        self.client.poll_devices.return_value = (
+            DeviceSnapshot.from_raw_values(device, {}),
+        )
+        await self.inv.refresh(self.client)
+        self.assertEqual(self.inv.feed.inventory[101]["software_version"], "J1234C")
+        self.assertEqual(
+            self.inv.feed.snapshot()["devices"][0]["software_version"], "J1234C"
+        )
+
     async def test_move_retires_both_owners_and_stale_confirmations(self) -> None:
         await self.inv.refresh(self.client)
         rows = self.inv.feed.inventory

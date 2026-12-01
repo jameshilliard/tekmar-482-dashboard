@@ -16,7 +16,9 @@ The default browser address is `http://127.0.0.1:8482`. Use
 `--host 0.0.0.0` to listen on the LAN, and open the server's LAN address.
 TCP requires a transparent serial bridge set to the same baud rate as
 `--baudrate`; the 482 itself has an RS-232 port. No external packet service
-is needed. The custom firmware is the default. Use `--vendor` to monitor
+is needed. Direct serial uses 187500 baud by default with custom firmware;
+stock firmware and TCP bridges default to 9600. Use `--baudrate` to override
+either default. The custom firmware is the default. Use `--vendor` to monitor
 stock tRPC without native tracing or gateway error counters.
 
 On every connection the dashboard checks the build bundled with the Python

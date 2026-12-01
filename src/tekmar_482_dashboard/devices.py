@@ -164,6 +164,7 @@ class Inventory:
                     "port": d.address_parts[0],
                     "model": d.model,
                     "family": d.kind.value if d.kind else None,
+                    "software_version": d.software_version,
                     "settings": {},
                     "metadata": data(d),
                     "capabilities": {

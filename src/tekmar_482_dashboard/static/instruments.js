@@ -47,16 +47,23 @@ export function deviceCard(d, onClick, summary = []) {
     "aria-label",
     "Open details for " +
       (d.model ? "tekmar " + d.model : readable(d.family)) +
+      (d.software_version ? " · " + d.software_version : "") +
       (d.address == null ? "" : " · " + d.address),
   );
   b.title = b.getAttribute("aria-label");
   const text = make("span", "device-text");
-  text.append(
+  const heading = make("span", "device-heading");
+  heading.append(
     make(
       "strong",
       "",
       d.model ? "tekmar " + d.model : readable(d.family || "Bus source"),
     ),
+  );
+  if (d.software_version)
+    heading.append(make("small", "device-version", d.software_version));
+  text.append(
+    heading,
     make(
       "small",
       "",

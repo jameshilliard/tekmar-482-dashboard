@@ -68,6 +68,11 @@ export function groupControlPaths(peers) {
     }
     group.routes.push(p);
   }
+  for (const group of models.values()) {
+    const version = group.routes[0].software_version;
+    if (version && group.routes.every((route) => route.software_version === version))
+      group.software_version = version;
+  }
   return entries;
 }
 export class Endpoints {
@@ -83,7 +88,7 @@ export class Endpoints {
     const list = [...devices, ...peers.filter((p) => p.node != null)];
     const signature = JSON.stringify(
       list
-        .map((d) => [d.key, d.model, d.family, d.port, d.address])
+        .map((d) => [d.key, d.model, d.family, d.port, d.address, d.software_version])
         .sort((a, b) => a[0].localeCompare(b[0])),
     );
     if (signature === this.signature) return false;
@@ -92,7 +97,7 @@ export class Endpoints {
     this.labels = new Map(
       list.map((d) => [
         d.key,
-        [d.model ? "tekmar " + d.model : null, d.family?.replaceAll("_", " ")]
+        [d.model ? "tekmar " + d.model : null, d.software_version, d.family?.replaceAll("_", " ")]
           .filter(Boolean)
           .join(" · "),
       ]),

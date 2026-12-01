@@ -337,7 +337,8 @@ function render() {
         el(
           "small",
           (p.address != null ? "tHA " + p.address + " · " : "") +
-            (p.port == null ? "RS-232" : hex(p.subnet) + " / " + hex(p.node)),
+            (p.port == null ? "RS-232" : hex(p.subnet) + " / " + hex(p.node)) +
+            (p.software_version ? " · " + p.software_version : ""),
           "mono",
         ),
       );
@@ -369,6 +370,7 @@ function showCards(peers) {
     const sig = JSON.stringify([
       d.model,
       d.family,
+      d.software_version,
       d.address,
       d.port,
       d.node,
@@ -409,7 +411,11 @@ function showCards(peers) {
     const r = shown.device_details[d.key],
       p = paths.get(d.key);
     append(
-      { ...d, temperature_f: d.temperature_f ?? p?.temperature_f },
+      {
+        ...d,
+        temperature_f: d.temperature_f ?? p?.temperature_f,
+        software_version: d.software_version ?? p?.software_version,
+      },
       thermostatSummary(r?.settings, p),
       () => deviceDetails(d.address),
     );
@@ -435,7 +441,7 @@ function showCards(peers) {
 function controlPaths(group) {
   const table = el("table"),
     header = table.createTHead().insertRow();
-  for (const title of ["Gateway port", "Subnet", "Node", "Frames"]) {
+  for (const title of ["Gateway port", "Subnet", "Node", "Software", "Frames"]) {
     const th = el("th", title);
     th.scope = "col";
     header.append(th);
@@ -451,8 +457,8 @@ function controlPaths(group) {
     table.createTBody(),
     routes,
     "No matching network paths",
-    4,
-    (p) => [p.port, hex(p.subnet), hex(p.node), number(p.count)],
+    5,
+    (p) => [p.port, hex(p.subnet), hex(p.node), p.software_version || "—", number(p.count)],
     peerDetails,
   );
   openDetail("tekmar " + group.model + " · Network paths", [table]);
@@ -463,12 +469,16 @@ async function deviceDetails(address) {
     if (!resp.ok) throw Error("Device is no longer in the inventory");
     const d = await resp.json(),
       intro = el("div", null, "device-intro");
+    const native = (d.native_sources || []).filter((p) => p.model === d.model);
     intro.append(
       instrument(d),
       facts({
         address: d.address,
         port: d.port,
         family: d.family,
+        software_version:
+          d.software_version ??
+          (native.length === 1 ? native[0].software_version : null),
         type_code: d.metadata.type_code,
         device_version: d.metadata.version,
         setback_events: d.setback_events,
@@ -723,6 +733,7 @@ async function peerDetails(p) {
         bus: p.port,
         display_address: p.address,
         model: p.model,
+        software_version: p.software_version,
         family: p.family,
         air_temperature:
           p.temperature_f == null ? null : p.temperature_f.toFixed(1) + " °F",

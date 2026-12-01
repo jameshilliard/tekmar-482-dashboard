@@ -46,6 +46,29 @@ def check_inventory_paths(page: Page) -> None:
     assert all(results), results
 
 
+def check_version_labels(page: Page) -> None:
+    result = page.evaluate("""async () => {
+        const {deviceCard} = await import('/static/instruments.js');
+        const {Endpoints, groupControlPaths} = await import('/static/endpoints.js');
+        const device = {key:'tha:102', address:102, family:'thermostat',
+                        model:'545', software_version:'J1128D'};
+        const card = deviceCard(device, () => {});
+        const chooser = new Endpoints(document.createElement('select'), () => {});
+        chooser.update([device], []);
+        const paths = groupControlPaths([
+            {key:'0:08:02', model:'402', family:'reset_control', node:2,
+             software_version:'J1206C'},
+            {key:'1:08:02', model:'402', family:'reset_control', node:2,
+             software_version:'J1206C'},
+        ]);
+        return [card.querySelector('.device-version')?.textContent,
+                card.getAttribute('aria-label').includes('J1128D'),
+                chooser.name(device.key).includes('J1128D'),
+                paths[0].software_version];
+    }""")
+    assert result == ["J1128D", True, True, "J1206C"], result
+
+
 def check(page: Page, url: str, screenshots: Path | None) -> None:
     failures = []
     page.on("pageerror", lambda err: failures.append(str(err)))
@@ -154,6 +177,7 @@ def check(page: Page, url: str, screenshots: Path | None) -> None:
     card = page.locator('.device-record[data-device^="tha:"]:has(.thermo)').first
     card.wait_for(timeout=120_000)
     check_inventory_paths(page)
+    check_version_labels(page)
     groups = page.locator('.device-record[data-device^="paths:reset_control:"]')
     if groups.count():
         groups.first.locator("button").click()

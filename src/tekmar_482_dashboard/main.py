@@ -11,6 +11,13 @@ from tekmar_482 import GatewayEndpoint
 from .app import create_app
 from .gateway import Gateway
 
+_CUSTOM_SERIAL_BAUDRATE = 187500
+_DEFAULT_BAUDRATE = 9600
+
+
+def default_baudrate(*, vendor: bool, serial: bool) -> int:
+    return _CUSTOM_SERIAL_BAUDRATE if serial and not vendor else _DEFAULT_BAUDRATE
+
 
 def operator_key(path: Path, label: str = "operator") -> str:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -38,7 +45,7 @@ def main() -> None:
     link = parser.add_mutually_exclusive_group(required=True)
     link.add_argument("--serial", metavar="DEVICE")
     link.add_argument("--tcp", metavar="HOST:PORT")
-    parser.add_argument("--baudrate", type=int, default=9600)
+    parser.add_argument("--baudrate", type=int)
     parser.add_argument("--vendor", action="store_true")
     parser.add_argument("--mode", choices=("normal", "raw"), default="normal")
     parser.add_argument(
@@ -87,15 +94,20 @@ def main() -> None:
         parser.error(
             "Stock firmware cannot provide native capture or gateway error reports"
         )
+    baudrate = (
+        args.baudrate
+        if args.baudrate is not None
+        else default_baudrate(vendor=args.vendor, serial=args.serial is not None)
+    )
     if args.tcp:
         address, sep, port = args.tcp.rpartition(":")
         if not sep or not address or not port.isdecimal():
             parser.error("expected HOST:PORT")
         endpoint = GatewayEndpoint.tcp(
-            address.strip("[]"), int(port), baudrate=args.baudrate
+            address.strip("[]"), int(port), baudrate=baudrate
         )
     else:
-        endpoint = GatewayEndpoint.serial(args.serial, baudrate=args.baudrate)
+        endpoint = GatewayEndpoint.serial(args.serial, baudrate=baudrate)
     gateway = Gateway(
         endpoint,
         vendor=args.vendor,
