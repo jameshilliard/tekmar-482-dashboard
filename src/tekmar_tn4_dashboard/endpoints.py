@@ -1,7 +1,7 @@
 """End devices explicitly identified by a frame, not inferred bus listeners."""
 
-from tekmar_482 import NativeFrame, TrpcPacket
-from tekmar_482.management import BridgeMethod
+from tekmar_tn4 import NativeFrame, TrpcPacket
+from tekmar_tn4.management import BridgeMethod
 
 from .wire_layout import Values
 

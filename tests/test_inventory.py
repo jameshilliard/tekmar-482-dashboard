@@ -2,7 +2,7 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from tekmar_482 import (
+from tekmar_tn4 import (
     DeviceAttributeBit,
     DeviceAttributes,
     DeviceSnapshot,
@@ -15,8 +15,8 @@ from tekmar_482 import (
     TrpcService,
 )
 
-from tekmar_482_dashboard.devices import Inventory
-from tekmar_482_dashboard.feed import Feed
+from tekmar_tn4_dashboard.devices import Inventory
+from tekmar_tn4_dashboard.feed import Feed
 
 
 class InventoryTests(unittest.IsolatedAsyncioTestCase):
@@ -136,8 +136,8 @@ class InventoryTests(unittest.IsolatedAsyncioTestCase):
 
         self.client.poll_devices.side_effect = poll
         with (
-            patch("tekmar_482_dashboard.devices._RETRY_INITIAL", 0.002),
-            patch("tekmar_482_dashboard.devices._RETRY_MAX", 0.004),
+            patch("tekmar_tn4_dashboard.devices._RETRY_INITIAL", 0.002),
+            patch("tekmar_tn4_dashboard.devices._RETRY_MAX", 0.004),
         ):
             watcher = asyncio.create_task(self.inv.watch(self.client))
             try:

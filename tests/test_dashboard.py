@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
-from tekmar_482 import (
+from tekmar_tn4 import (
     CaptureGap,
     DeviceTraffic,
     DiscoveredDevice,
@@ -18,20 +18,20 @@ from tekmar_482 import (
     NormalTraceState,
     Packet,
     PortTraffic,
-    Tekmar482Client,
+    TekmarTn4Client,
     TrafficCounters,
     TrpcPacket,
 )
 
-from tekmar_482_dashboard.app import create_app
-from tekmar_482_dashboard.devices import Inventory, controls
-from tekmar_482_dashboard.feed import Feed
-from tekmar_482_dashboard.gateway import Gateway
-from tekmar_482_dashboard.main import default_baudrate, operator_key
-from tekmar_482_dashboard.native_layout import native_spans
-from tekmar_482_dashboard.operations import arguments, display_result
-from tekmar_482_dashboard.trace_view import native_quality, trpc_quality, trpc_spans
-from tekmar_482_dashboard.wire_layout import diagram, group
+from tekmar_tn4_dashboard.app import create_app
+from tekmar_tn4_dashboard.devices import Inventory, controls
+from tekmar_tn4_dashboard.feed import Feed
+from tekmar_tn4_dashboard.gateway import Gateway
+from tekmar_tn4_dashboard.main import default_baudrate, operator_key
+from tekmar_tn4_dashboard.native_layout import native_spans
+from tekmar_tn4_dashboard.operations import arguments, display_result
+from tekmar_tn4_dashboard.trace_view import native_quality, trpc_quality, trpc_spans
+from tekmar_tn4_dashboard.wire_layout import diagram, group
 
 ENDPOINT = GatewayEndpoint.tcp("192.0.2.1", 3001)
 
@@ -332,9 +332,9 @@ class ServerTests(unittest.TestCase):
     def test_trace_drop_totals_are_exact_at_the_browser_boundary(self) -> None:
         client, gw = self.make_client()
         gw.feed.status["connection"] = "online"
-        gw.client = AsyncMock(spec=Tekmar482Client)
+        gw.client = AsyncMock(spec=TekmarTn4Client)
         drops = (0, 1, 2**53 - 1, 2**53 + 1, 2**64 - 1)
-        with patch("tekmar_482_dashboard.gateway.BridgeManagement", autospec=True) as m:
+        with patch("tekmar_tn4_dashboard.gateway.BridgeManagement", autospec=True) as m:
             m.return_value.trace_state.return_value = NormalTraceState(31, drops)
             resp = client.post(
                 "/api/operations", json={"name": "trace-state", "confirmed": True}
@@ -451,7 +451,7 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_inventory_always_uses_request_only_options(self) -> None:
         inv = Inventory(Feed())
-        from tekmar_482 import DiscoveryResult, GatewayInfo
+        from tekmar_tn4 import DiscoveryResult, GatewayInfo
 
         client = AsyncMock()
         client.discover.return_value = DiscoveryResult(GatewayInfo(), ())

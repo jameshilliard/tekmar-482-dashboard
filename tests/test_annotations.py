@@ -1,6 +1,6 @@
 import unittest
 
-from tekmar_482 import (
+from tekmar_tn4 import (
     NativeAddress,
     NativeFrame,
     NativeMessage,
@@ -8,13 +8,13 @@ from tekmar_482 import (
     Packet,
     TrpcPacket,
 )
-from tekmar_482.management import BridgeMethod
+from tekmar_tn4.management import BridgeMethod
 
-from tekmar_482_dashboard.endpoints import native_endpoints, trpc_endpoints
-from tekmar_482_dashboard.gateway import Gateway
-from tekmar_482_dashboard.native_layout import native_spans
-from tekmar_482_dashboard.trace_view import management_fields, native_quality
-from tekmar_482_dashboard.wire_layout import Span, diagram, field, group, opaque
+from tekmar_tn4_dashboard.endpoints import native_endpoints, trpc_endpoints
+from tekmar_tn4_dashboard.gateway import Gateway
+from tekmar_tn4_dashboard.native_layout import native_spans
+from tekmar_tn4_dashboard.trace_view import management_fields, native_quality
+from tekmar_tn4_dashboard.wire_layout import Span, diagram, field, group, opaque
 
 from .test_dashboard import ENDPOINT
 

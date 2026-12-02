@@ -8,7 +8,7 @@ from contextlib import AsyncExitStack, suppress
 from functools import partial
 from typing import Any
 
-from tekmar_482 import (
+from tekmar_tn4 import (
     BridgeFeature,
     BridgeManagement,
     BridgeMode,
@@ -25,7 +25,7 @@ from tekmar_482 import (
     ProtocolError,
     RxFlag,
     StockFirmwareError,
-    Tekmar482Client,
+    TekmarTn4Client,
     TraceRx,
     TraceTx,
     TrafficCounters,
@@ -33,9 +33,9 @@ from tekmar_482 import (
     TrpcPacket,
     TrpcService,
 )
-from tekmar_482.packet import TYPE_NORMAL_TRACE, TYPE_TN4, TYPE_TRPC
-from tekmar_482.raw import InvalidCapture, PortError, TxResult, decode_raw_packet
-from tekmar_482.wire_trace import observe_bridge_packets
+from tekmar_tn4.packet import TYPE_NORMAL_TRACE, TYPE_TN4, TYPE_TRPC
+from tekmar_tn4.raw import InvalidCapture, PortError, TxResult, decode_raw_packet
+from tekmar_tn4.wire_trace import observe_bridge_packets
 
 from . import operations
 from .compat import Compatibility
@@ -76,7 +76,7 @@ class Gateway:
         self.scan: asyncio.Task[None] | None = None
         self.task: asyncio.Task[None] | None = None
         self.lock = asyncio.Lock()
-        self.client: Tekmar482Client | None = None
+        self.client: TekmarTn4Client | None = None
         self.raw: BridgeStream | None = None
         self.traffic: TrafficCounters | None = None
         self.diagnostics: ErrorReporting | None = None
@@ -102,6 +102,8 @@ class Gateway:
             self.feed.state(
                 "Connecting to gateway",
                 connection="connecting",
+                model=None,
+                profile=None,
                 trace=False,
                 errors=False,
             )
@@ -122,14 +124,19 @@ class Gateway:
                             self.endpoint, self.allow_stock, self._firmware_status
                         )
                     )
-                    self.vendor = isinstance(app, Tekmar482Client)
+                    self.vendor = isinstance(app, TekmarTn4Client)
                     self.feed.status["firmware"] = "Stock" if self.vendor else "Custom"
-                    if isinstance(app, Tekmar482Client):
+                    if isinstance(app, TekmarTn4Client):
                         self.feed.status.update(revision=None, features=[], panel=None)
                         await self._normal(stack, app, BridgeFeature(0))
                     else:
                         bridge = app
-                        revision = await bridge.revision()
+                        info = await bridge.firmware_info()
+                        self.feed.status.update(
+                            model=info.model,
+                            profile=info.profile,
+                            revision=info.revision or "unversioned",
+                        )
                         self.feed.status["panel"] = data(await bridge.panel())
                         async with bridge.normal(select_mode=False) as control:
                             caps = await BridgeManagement(control).capabilities()
@@ -138,7 +145,6 @@ class Gateway:
                                 "Expected custom gateway; use --vendor for stock"
                             )
                         self.feed.status.update(
-                            revision=revision or "unversioned",
                             features=[
                                 f.name.lower()
                                 for f in BridgeFeature
@@ -196,7 +202,7 @@ class Gateway:
     def _firmware_status(self, state: str, message: str) -> None:
         self.feed.state(message, firmware_update=state)
 
-    async def _watch_stock_link(self, client: Tekmar482Client) -> None:
+    async def _watch_stock_link(self, client: TekmarTn4Client) -> None:
         # A power cycle does not disconnect an independently powered USB adapter.
         while True:
             await asyncio.sleep(15)
@@ -209,7 +215,7 @@ class Gateway:
                 )
 
     async def _normal(
-        self, stack: AsyncExitStack, client: Tekmar482Client, flags: BridgeFeature
+        self, stack: AsyncExitStack, client: TekmarTn4Client, flags: BridgeFeature
     ) -> None:
         manager = BridgeManagement(client)
         self.traffic = manager.traffic if flags & BridgeFeature.TRAFFIC_COUNTS else None

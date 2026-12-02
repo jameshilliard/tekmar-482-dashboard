@@ -4,13 +4,13 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 
-from tekmar_482 import (
+from tekmar_tn4 import (
     BridgeClient,
     FirmwareImageUnavailableError,
     GatewayEndpoint,
     StockFirmwareError,
-    Tekmar482Client,
     TekmarError,
+    TekmarTn4Client,
     install_firmware,
     open_gateway,
 )
@@ -41,7 +41,7 @@ async def stock_at_factory_speed(endpoint: GatewayEndpoint) -> GatewayEndpoint |
 @asynccontextmanager
 async def managed_gateway(
     endpoint: GatewayEndpoint, allow_stock: bool, notify: Callable[[str, str], None]
-) -> AsyncIterator[BridgeClient | Tekmar482Client]:
+) -> AsyncIterator[BridgeClient | TekmarTn4Client]:
     notify("checking", "Checking gateway firmware")
     image = True
     stock_endpoint = endpoint
@@ -58,7 +58,7 @@ async def managed_gateway(
                 image = False
                 updated = False
                 notify("missing_image", "No bundled firmware image installed")
-            app: BridgeClient | Tekmar482Client = await stack.enter_async_context(
+            app: BridgeClient | TekmarTn4Client = await stack.enter_async_context(
                 identified(endpoint)
             )
         except StockFirmwareError:

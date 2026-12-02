@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Iterable
 
-from tekmar_482 import BridgeManagement, NativePath, ProtocolError
+from tekmar_tn4 import BridgeManagement, NativePath, ProtocolError
 
 from .feed import Feed
 

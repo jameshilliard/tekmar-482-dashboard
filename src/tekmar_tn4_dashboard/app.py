@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.routing import Route
-from tekmar_482 import (
+from tekmar_tn4 import (
     NATIVE_MESSAGE_NAMES,
     DeviceMode,
     ErrorReason,
@@ -35,7 +35,7 @@ from tekmar_482 import (
     TrpcMethod,
     WritableBlock,
 )
-from tekmar_482.trpc import method_spec
+from tekmar_tn4.trpc import method_spec
 
 from .gateway import Gateway
 from .mcp_server import MCP_BODY_LIMIT, MCP_PATH, McpAccess, diagnostics_server

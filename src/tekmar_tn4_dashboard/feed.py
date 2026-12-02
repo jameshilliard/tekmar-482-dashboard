@@ -10,7 +10,7 @@ from dataclasses import fields, is_dataclass
 from enum import Enum
 from typing import Any
 
-from tekmar_482 import (
+from tekmar_tn4 import (
     CaptureGap,
     GatewayTraceGap,
     NativeFrame,
@@ -19,8 +19,8 @@ from tekmar_482 import (
     TrpcMethod,
     TrpcPacket,
 )
-from tekmar_482._native_payloads.layouts import BLOCK_SELECTORS
-from tekmar_482.units import degh_to_fahrenheit
+from tekmar_tn4._native_payloads.layouts import BLOCK_SELECTORS
+from tekmar_tn4.units import degh_to_fahrenheit
 
 from .endpoints import native_key
 from .history import History

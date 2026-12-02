@@ -2,8 +2,8 @@
 
 from typing import Literal, NotRequired, TypedDict
 
-from tekmar_482 import Packet
-from tekmar_482.tpck import ESC, serialize
+from tekmar_tn4 import Packet
+from tekmar_tn4.tpck import ESC, serialize
 
 type Values = dict[str, str | int | float]
 type Coverage = Literal["unknown", "invalid", "unused"]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tekmar_482 import (
+from tekmar_tn4 import (
     ErrorReason,
     ErrorSource,
     FailureReason,
@@ -16,8 +16,8 @@ from tekmar_482 import (
     TrpcPacket,
     TrpcService,
 )
-from tekmar_482.management import BridgeMethod
-from tekmar_482.trpc import method_spec
+from tekmar_tn4.management import BridgeMethod
+from tekmar_tn4.trpc import method_spec
 
 from .native_layout import native_spans
 from .wire_layout import Span, Values, group, span

@@ -7,7 +7,7 @@ import { wireDiagram } from "./wire.js";
 const layouts = {
   tn4: [
     ["stamp", "Time / #"],
-    ["io", "482 I/O"],
+    ["io", "Gateway I/O"],
     ["message", "Message"],
     ["header", "tN4 header"],
     ["payload", "tN4 payload"],
@@ -16,7 +16,7 @@ const layouts = {
   ],
   trpc: [
     ["stamp", "Time / #"],
-    ["io", "482 I/O"],
+    ["io", "Gateway I/O"],
     ["service", "Service"],
     ["method", "Method"],
     ["payload", "Parameters"],
@@ -24,7 +24,7 @@ const layouts = {
   ],
   gateway: [
     ["stamp", "Time / #"],
-    ["io", "482 I/O"],
+    ["io", "Gateway I/O"],
     ["message", "Event"],
     ["payload", "Event details"],
     ["framing", "TPCK framing"],

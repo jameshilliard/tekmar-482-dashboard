@@ -2,10 +2,10 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from tekmar_482 import NativePath
+from tekmar_tn4 import NativePath
 
-from tekmar_482_dashboard.feed import Feed
-from tekmar_482_dashboard.identity import identify_sources
+from tekmar_tn4_dashboard.feed import Feed
+from tekmar_tn4_dashboard.identity import identify_sources
 
 
 class IdentityTests(unittest.IsolatedAsyncioTestCase):
@@ -27,7 +27,7 @@ class IdentityTests(unittest.IsolatedAsyncioTestCase):
             }
         manager = AsyncMock()
         with patch(
-            "tekmar_482_dashboard.identity.asyncio.sleep",
+            "tekmar_tn4_dashboard.identity.asyncio.sleep",
             side_effect=asyncio.CancelledError,
         ):
             with self.assertRaises(asyncio.CancelledError):

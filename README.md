@@ -1,6 +1,6 @@
 # tekmarshark
 
-A local FastAPI/WebSocket instrument console for the tekmar 482. Run it on the
+A local FastAPI/WebSocket instrument console for tekmar tN4 networks. Run it on the
 machine connected to the gateway. Browsers share one gateway connection.
 
 ## Run
@@ -8,8 +8,8 @@ machine connected to the gateway. Browsers share one gateway connection.
 Python 3.12 or newer and uv are required. From this checkout:
 
 ```sh
-uv run --frozen tekmar-482-dashboard --tcp 192.0.2.10:3001
-uv run --frozen --extra serial tekmar-482-dashboard --serial /dev/ttyUSB0
+uv run --frozen tekmar-tn4-dashboard --tcp 192.0.2.10:3001
+uv run --frozen --extra serial tekmar-tn4-dashboard --serial /dev/ttyUSB0
 ```
 
 The default browser address is `http://127.0.0.1:8482`. Use
@@ -36,8 +36,8 @@ directly so a project sync does not replace it with an image-less Git wheel:
 
 ```sh
 uv sync --frozen --extra serial
-uv pip install --no-deps --reinstall /path/to/tekmar_482-0.1.0.tar.gz
-.venv/bin/tekmar-482-dashboard --serial /dev/ttyUSB0
+uv pip install --no-deps --reinstall /path/to/tekmar_tn4-0.1.0.tar.gz
+.venv/bin/tekmar-tn4-dashboard --serial /dev/ttyUSB0
 ```
 
 ## Compatibility clients
@@ -47,7 +47,7 @@ The dashboard can also replace the packet server for the
 Enable the separate TCP listener explicitly:
 
 ```sh
-uv run --extra serial tekmar-482-dashboard --serial /dev/ttyUSB0 --host 0.0.0.0 --compat-port 3000
+uv run --extra serial tekmar-tn4-dashboard --serial /dev/ttyUSB0 --host 0.0.0.0 --compat-port 3000
 ```
 
 Point the integration's packet-server host and port at this machine and port
@@ -90,7 +90,7 @@ settings and register values are removed from the current peer details.
 Earlier frames remain available in trace history.
 
 Mixed and Trace use separate tN4, tRPC and Gateway tabs with independent
-scroll positions. RX and TX are relative to the 482 on the selected link.
+scroll positions. RX and TX are relative to the gateway on the selected link.
 Extended Raw labels the gateway's own on-bus echo as TX. It is not a
 device reply and cannot create a peer or update its settings.
 Click an endpoint or use **End device** to filter by a source or explicit

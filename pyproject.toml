@@ -3,7 +3,7 @@ requires = ["uv_build>=0.9.11"]
 build-backend = "uv_build"
 
 [project]
-name = "tekmar-482-dashboard"
+name = "tekmar-tn4-dashboard"
 version = "0.1.0"
 description = "Live tN4 network and gateway instrument console"
 readme = "README.md"
@@ -13,22 +13,22 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
     "mcp>=2.3.0,<3",
-    "tekmar-482",
+    "tekmar-tn4",
     "uvicorn>=0.32",
     "websockets>=14",
 ]
 
 [project.optional-dependencies]
-serial = ["tekmar-482[serial]"]
+serial = ["tekmar-tn4[serial]"]
 
 [project.scripts]
-tekmar-482-dashboard = "tekmar_482_dashboard.main:main"
+tekmar-tn4-dashboard = "tekmar_tn4_dashboard.main:main"
 
 [project.urls]
-Repository = "https://github.com/jameshilliard/tekmar-482-dashboard"
+Repository = "https://github.com/jameshilliard/tekmar-tn4-dashboard"
 
 [tool.uv.sources]
-tekmar-482 = { git = "https://github.com/jameshilliard/tekmar-482.git", rev = "71f5da9febf70134f3637b63feccdd88553d4e30" }
+tekmar-tn4 = { git = "https://github.com/jameshilliard/tekmar-tn4.git", rev = "d4a5c569381fc05976f104466a29f8cbc46567ec" }
 
 [dependency-groups]
 dev = ["httpx", "ruff", "mypy", "pre-commit"]
@@ -39,5 +39,5 @@ ignore = ["ASYNC109"]
 
 [tool.mypy]
 strict = true
-packages = ["tekmar_482_dashboard"]
+packages = ["tekmar_tn4_dashboard"]
 mypy_path = "src"

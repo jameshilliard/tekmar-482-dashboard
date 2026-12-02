@@ -53,6 +53,8 @@ def check_version_labels(page: Page) -> None:
         const device = {key:'tha:102', address:102, family:'thermostat',
                         model:'545', software_version:'J1128D'};
         const card = deviceCard(device, () => {});
+        const gatewayLCD = model => deviceCard({family:'gateway', model}, () => {})
+                .querySelector('.lcd').textContent;
         const chooser = new Endpoints(document.createElement('select'), () => {});
         chooser.update([device], []);
         const paths = groupControlPaths([
@@ -64,9 +66,9 @@ def check_version_labels(page: Page) -> None:
         return [card.querySelector('.device-version')?.textContent,
                 card.getAttribute('aria-label').includes('J1128D'),
                 chooser.name(device.key).includes('J1128D'),
-                paths[0].software_version];
+                paths[0].software_version, gatewayLCD(485), gatewayLCD(null)];
     }""")
-    assert result == ["J1128D", True, True, "J1206C"], result
+    assert result == ["J1128D", True, True, "J1206C", "485", "tN4"], result
 
 
 def check(page: Page, url: str, screenshots: Path | None) -> None:

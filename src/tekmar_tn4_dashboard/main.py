@@ -6,7 +6,7 @@ import secrets
 from pathlib import Path
 
 import uvicorn
-from tekmar_482 import GatewayEndpoint
+from tekmar_tn4 import GatewayEndpoint
 
 from .app import create_app
 from .gateway import Gateway

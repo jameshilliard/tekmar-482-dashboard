@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from time import monotonic, time
 from typing import Any
 
-from tekmar_482 import (
+from tekmar_tn4 import (
     Packet,
     ProtocolError,
     ResponseMatch,

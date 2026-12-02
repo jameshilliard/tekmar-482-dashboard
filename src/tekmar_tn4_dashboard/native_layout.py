@@ -2,10 +2,10 @@
 
 from dataclasses import dataclass
 
-from tekmar_482 import NativeFrame, StageCommand
-from tekmar_482._native_payloads import block_fields, control_words
-from tekmar_482._native_payloads.codec import SETBACK
-from tekmar_482._native_payloads.layouts import FIXED_BLOCKS, SETPOINT_FIELDS
+from tekmar_tn4 import NativeFrame, StageCommand
+from tekmar_tn4._native_payloads import block_fields, control_words
+from tekmar_tn4._native_payloads.codec import SETBACK
+from tekmar_tn4._native_payloads.layouts import FIXED_BLOCKS, SETPOINT_FIELDS
 
 from .wire_layout import Bit, Span, Values, group, span
 

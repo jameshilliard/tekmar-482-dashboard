@@ -8,8 +8,8 @@ from collections.abc import Sequence
 from io import StringIO
 from typing import Any, Never
 
-from tekmar_482 import GatewayEndpoint
-from tekmar_482.cli import build_parser, run
+from tekmar_tn4 import GatewayEndpoint
+from tekmar_tn4.cli import build_parser, run
 
 # New client commands must be classified before becoming available to a browser.
 GROUPS = {

@@ -29,7 +29,7 @@ export function instrument(d) {
       "lcd",
       d.temperature_f == null
         ? type === "gateway"
-          ? "482"
+          ? (d.model ?? "tN4")
           : type === "snow"
             ? "MELT"
             : "—"
@@ -89,7 +89,7 @@ export function deviceCard(d, onClick, summary = []) {
   b.onclick = onClick;
   return b;
 }
-// Direction is relative to the 482 on the link shown in the active tab.
+// Direction is relative to the gateway on the link shown in the active tab.
 const route = {
   rx: "RX",
   tx: "TX",
@@ -170,7 +170,7 @@ export function live(e, flow) {
   flow.replaceChildren(
     make("span", "station", "Host"),
     line(!bus),
-    make("span", "station central", "482 gateway"),
+    make("span", "station central", "Gateway"),
     line(bus),
     make("span", "station", e.port == null ? "tN4" : "Bus " + e.port),
     make("b", "flow-tag", tracePath(e) + " · #" + e.seq),

@@ -8,7 +8,7 @@ from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
-from tekmar_482 import (
+from tekmar_tn4 import (
     AddressRevisions,
     AvailableInfo,
     ConnectionClosedError,
@@ -17,14 +17,14 @@ from tekmar_482 import (
     DiscoveredDevice,
     GatewaySnapshot,
     InventoryDrainTimeoutError,
-    Tekmar482Client,
-    Tekmar482State,
+    TekmarTn4Client,
+    TekmarTn4State,
     ThaSetback,
     TrpcCommand,
     TrpcPacket,
 )
-from tekmar_482.state import MessageApplyResult
-from tekmar_482.units import degh_to_fahrenheit
+from tekmar_tn4.state import MessageApplyResult
+from tekmar_tn4.units import degh_to_fahrenheit
 
 from .feed import Feed, Row, data
 
@@ -50,7 +50,7 @@ class Inventory:
     def __init__(self, feed: Feed) -> None:
         self.feed = feed
         self.devices: dict[int, DiscoveredDevice] = {}
-        self.state: Tekmar482State | None = None
+        self.state: TekmarTn4State | None = None
         self._topology = AddressRevisions()
         self._link_error: ConnectionClosedError | InventoryDrainTimeoutError | None = (
             None
@@ -64,7 +64,7 @@ class Inventory:
             self._seen.add(key)
             self.dirty.set()
 
-    async def watch(self, client: Tekmar482Client) -> None:
+    async def watch(self, client: TekmarTn4Client) -> None:
         # A cold gateway may have no tHA inventory until its first native reports.
         delay = _RETRY_INITIAL
         while True:
@@ -123,13 +123,13 @@ class Inventory:
                 else None
             )
 
-    async def refresh(self, client: Tekmar482Client) -> bool:
+    async def refresh(self, client: TekmarTn4Client) -> bool:
         async with self.read_lock:
             if self._link_error is not None:
                 raise self._link_error
             return await self._refresh(client)
 
-    async def _refresh(self, client: Tekmar482Client) -> bool:
+    async def _refresh(self, client: TekmarTn4Client) -> bool:
         try:
             revision = self._topology.revision
             self.feed.status["inventory"] = "reading metadata"
@@ -148,7 +148,7 @@ class Inventory:
             )
             # A move during either await needs a later scan, even for the same model.
             moved = self._topology.changed_since(revision)
-            self.state = Tekmar482State(
+            self.state = TekmarTn4State(
                 discovery, AvailableInfo(GatewaySnapshot(discovery.gateway), records)
             )
             self.state.invalidate_devices(moved)
@@ -209,7 +209,7 @@ class Inventory:
             )
             return False
 
-    async def set(self, client: Tekmar482Client, values: Row) -> Any:
+    async def set(self, client: TekmarTn4Client, values: Row) -> Any:
         address = int(values["address"])
         device = self.devices.get(address)
         param = values["setting"]

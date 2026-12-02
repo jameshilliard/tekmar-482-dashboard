@@ -218,7 +218,7 @@ function render() {
       : "Automatic firmware updates unavailable";
   $("#firmware-warning-text").textContent = manual
     ? "The stock firmware cannot enter the bootloader by command. tekmarshark will install the bundled firmware when it detects update mode."
-    : "Install the tekmar-482 client from a firmware-bearing source distribution before putting the 482 in update mode.";
+    : "Install the tekmar-tn4 client from a firmware-bearing source distribution before putting the 482 in update mode.";
   $("#connection").textContent = connected
     ? st.connection === "online"
       ? "Gateway online"
@@ -390,11 +390,11 @@ function showCards(peers) {
   if (portFilter === null && !filterPeer && !$("#search").value) {
     const status = shown.status;
     append(
-      { key: "gateway", model: "482", family: "gateway" },
+      { key: "gateway", model: status.model, family: "gateway" },
       [status.mode, status.connection].filter(Boolean),
       () => {
         const s = shown.status;
-        openDetail("tekmar 482 · Gateway", [
+        openDetail(s.model ? `tekmar ${s.model} · Gateway` : "tN4 gateway", [
           el("h3", "Gateway configuration"),
           facts(s),
           trafficPanel(null, (key) => traceTabs.devices.name(key)),
@@ -684,7 +684,7 @@ function openDetail(title, body) {
   if (!$("#detail").open) $("#detail").showModal();
 }
 function eventDetails(e) {
-  const info = ["#" + e.seq, stamp(e.at), "482 " + tracePath(e)];
+  const info = ["#" + e.seq, stamp(e.at), "Gateway " + tracePath(e)];
   if (e.port != null) info.push("Bus " + e.port);
   if (e.host_monotonic_ns != null)
     info.push("Host clock " + e.host_monotonic_ns + " ns");
@@ -929,7 +929,7 @@ $("#export").onclick = () => {
   );
   const a = el("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "tekmar-482-trace.ndjson";
+  a.download = "tekmar-tn4-trace.ndjson";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 };

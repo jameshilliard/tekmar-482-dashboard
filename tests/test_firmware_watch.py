@@ -3,15 +3,15 @@ import unittest
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, Mock, patch
 
-from tekmar_482 import (
+from tekmar_tn4 import (
     FirmwareImageUnavailableError,
     GatewayEndpoint,
     StockFirmwareError,
 )
 
-from tekmar_482_dashboard.firmware_watch import managed_gateway
+from tekmar_tn4_dashboard.firmware_watch import managed_gateway
 
-MODULE = "tekmar_482_dashboard.firmware_watch."
+MODULE = "tekmar_tn4_dashboard.firmware_watch."
 ENDPOINT = GatewayEndpoint.tcp("127.0.0.1", 3001)
 
 

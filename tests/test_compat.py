@@ -2,10 +2,10 @@ import asyncio
 import unittest
 from contextlib import suppress
 
-from tekmar_482 import NullTransport, Packet, Tekmar482Client
+from tekmar_tn4 import NullTransport, Packet, TekmarTn4Client
 
-from tekmar_482_dashboard.client_trace import Hint
-from tekmar_482_dashboard.compat import Compatibility, supported
+from tekmar_tn4_dashboard.client_trace import Hint
+from tekmar_tn4_dashboard.compat import Compatibility, supported
 
 
 def packet(line: str) -> Packet:
@@ -26,7 +26,7 @@ class Wire(NullTransport):
 class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.wire = Wire()
-        self.client = await self.enterAsyncContext(Tekmar482Client(self.wire))
+        self.client = await self.enterAsyncContext(TekmarTn4Client(self.wire))
         self.server = Compatibility("127.0.0.1", 0, lambda: None)
         await self.server.start()
         self.addAsyncCleanup(self.server.stop)

@@ -12,18 +12,18 @@ from dataclasses import asdict, dataclass, field
 from time import monotonic, time
 from typing import Any
 
-from tekmar_482 import (
+from tekmar_tn4 import (
     DEVICE_FEATURES,
     DeviceKind,
     Packet,
-    Tekmar482Client,
     TekmarError,
+    TekmarTn4Client,
     TrpcMethod,
     TrpcPacket,
     TrpcService,
 )
-from tekmar_482.packet import TYPE_TRPC
-from tekmar_482.trpc import method_spec
+from tekmar_tn4.packet import TYPE_TRPC
+from tekmar_tn4.trpc import method_spec
 
 from .client_trace import ClientTrace, Hint
 
@@ -160,7 +160,7 @@ class Compatibility:
     ) -> None:
         self.host, self.port, self.changed = host, port, changed
         self.server: asyncio.Server | None = None
-        self.client: Tekmar482Client | None = None
+        self.client: TekmarTn4Client | None = None
         self.peers: dict[asyncio.Task[None], Peer] = {}
         self.recent: deque[ClientInfo] = deque(maxlen=16)
         self.traces: dict[int, ClientTrace] = {}
@@ -182,7 +182,7 @@ class Compatibility:
             self.server = None
 
     @contextmanager
-    def attach(self, client: Tekmar482Client) -> Iterator[None]:
+    def attach(self, client: TekmarTn4Client) -> Iterator[None]:
         if self.port is None:
             yield
             return
@@ -316,7 +316,7 @@ class Compatibility:
         self.changed()
 
     async def _serve(
-        self, reader: asyncio.StreamReader, peer: Peer, client: Tekmar482Client
+        self, reader: asyncio.StreamReader, peer: Peer, client: TekmarTn4Client
     ) -> None:
         tasks = [
             asyncio.create_task(self._receive(reader, peer, client)),
@@ -337,7 +337,7 @@ class Compatibility:
                 await peer.writer.wait_closed()
 
     async def _receive(
-        self, reader: asyncio.StreamReader, peer: Peer, client: Tekmar482Client
+        self, reader: asyncio.StreamReader, peer: Peer, client: TekmarTn4Client
     ) -> None:
         while line := await reader.readline():
             if not line.endswith(b"\n") or len(line) > _MAX_LINE:

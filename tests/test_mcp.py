@@ -2,12 +2,12 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
-from tekmar_482 import CaptureGap, GatewayEndpoint, GatewayTraceGap
+from tekmar_tn4 import CaptureGap, GatewayEndpoint, GatewayTraceGap
 
-from tekmar_482_dashboard.app import create_app
-from tekmar_482_dashboard.feed import Feed, Row
-from tekmar_482_dashboard.gateway import Gateway
-from tekmar_482_dashboard.history import History, TraceQuery
+from tekmar_tn4_dashboard.app import create_app
+from tekmar_tn4_dashboard.feed import Feed, Row
+from tekmar_tn4_dashboard.gateway import Gateway
+from tekmar_tn4_dashboard.history import History, TraceQuery
 
 HEADERS = {
     "Accept": "application/json, text/event-stream",
