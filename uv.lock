@@ -1157,7 +1157,7 @@ wheels = [
 [[package]]
 name = "tekmar-482"
 version = "0.1.0"
-source = { git = "https://github.com/jameshilliard/tekmar-482.git?rev=947afd05d95c133c14910ca8fd51c0d1a3225a77#947afd05d95c133c14910ca8fd51c0d1a3225a77" }
+source = { git = "https://github.com/jameshilliard/tekmar-482.git?rev=71f5da9febf70134f3637b63feccdd88553d4e30#71f5da9febf70134f3637b63feccdd88553d4e30" }
 
 [package.optional-dependencies]
 serial = [
@@ -1193,8 +1193,8 @@ dev = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "mcp", specifier = ">=2.3.0,<3" },
-    { name = "tekmar-482", git = "https://github.com/jameshilliard/tekmar-482.git?rev=947afd05d95c133c14910ca8fd51c0d1a3225a77" },
-    { name = "tekmar-482", extras = ["serial"], marker = "extra == 'serial'", git = "https://github.com/jameshilliard/tekmar-482.git?rev=947afd05d95c133c14910ca8fd51c0d1a3225a77" },
+    { name = "tekmar-482", git = "https://github.com/jameshilliard/tekmar-482.git?rev=71f5da9febf70134f3637b63feccdd88553d4e30" },
+    { name = "tekmar-482", extras = ["serial"], marker = "extra == 'serial'", git = "https://github.com/jameshilliard/tekmar-482.git?rev=71f5da9febf70134f3637b63feccdd88553d4e30" },
     { name = "uvicorn", specifier = ">=0.32" },
     { name = "websockets", specifier = ">=14" },
 ]

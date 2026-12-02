@@ -24,6 +24,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.routing import Route
 from tekmar_482 import (
+    NATIVE_MESSAGE_NAMES,
     DeviceMode,
     ErrorReason,
     FrameCounts,
@@ -34,7 +35,6 @@ from tekmar_482 import (
     TrpcMethod,
     WritableBlock,
 )
-from tekmar_482._native_payloads import DECODERS
 from tekmar_482.trpc import method_spec
 
 from .gateway import Gateway
@@ -185,7 +185,7 @@ def create_app(
             "locked": token is not None,
             "modes": [m.name for m in DeviceMode],
             "setbacks": {s.name: int(s) for s in ThaSetback},
-            "native_methods": {k: v[0] for k, v in DECODERS.items()},
+            "native_methods": dict(NATIVE_MESSAGE_NAMES),
             "blocks": [
                 {"id": b.value, "name": b.name, "fields": [f.label for f in b.fields]}
                 for b in WritableBlock

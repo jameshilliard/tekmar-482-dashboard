@@ -197,6 +197,11 @@ class FeedTests(unittest.TestCase):
         for body, quality in [
             ("76f00608 00032b0a06000000", "good"),
             ("52300002 ca35", "partial"),
+            (
+                "57c00002 ca35",
+                "partial",
+            ),  # 486 SnowSensorReq: name, not a payload layout.
+            ("70300002 00ff", "partial"),  # 486 ModeSyncReport.
             ("76f00601 00", "error"),
         ]:
             frame = NativeFrame(1, 20, bytes.fromhex(body))
@@ -346,6 +351,8 @@ class ServerTests(unittest.TestCase):
     ) -> None:
         client, _ = self.make_client()
         spec = client.get("/api/catalog").json()
+        self.assertEqual(spec["native_methods"][str(0x17C)], "SnowSensorReq")
+        self.assertEqual(spec["native_methods"][str(0x303)], "ModeSyncReport")
         cmd = next(c for c in spec["commands"] if c["name"] == "read-status")
         variants = cmd["parameters"][0]["variants"]
         self.assertIn("selector", [p["name"] for p in variants["humidity"]])
