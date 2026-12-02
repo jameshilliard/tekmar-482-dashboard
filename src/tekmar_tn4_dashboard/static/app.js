@@ -203,8 +203,12 @@ function spark(canvas, activity) {
   c.lineWidth = 1.6;
   c.stroke();
 }
+function busLabel(port) {
+  return port === 0 && state.status.model === 485 ? "Boiler (0)" : "Bus " + port;
+}
 function render() {
   if (!paused) shown = state;
+  configurePortControls(state.ports.map((p) => p.port));
   const st = state.status;
   const fw = st.firmware_update;
   const manual = fw === "manual",
@@ -264,15 +268,18 @@ function render() {
   $("#rx-n").textContent = number(shown.ports.reduce((s, p) => s + p.rx, 0));
   $("#tx-n").textContent = number(shown.ports.reduce((s, p) => s + p.tx, 0));
   $("#gateway-mode").textContent = st.mode || "—";
+  for (const button of $$("#ports [data-port]")) {
+    if (!shown.ports.some((p) => p.port === Number(button.dataset.port))) button.remove();
+  }
   for (const p of shown.ports) {
-    let b = $('[data-port="' + p.port + '"]');
+    let b = $('#ports [data-port="' + p.port + '"]');
     if (!b) {
       b = el("button", null, "port");
       b.type = "button";
       b.dataset.port = p.port;
       b.title = "Filter bus " + p.port;
       const head = el("div", null, "port-head");
-      head.append(el("span", "Bus " + p.port), el("span", "", "state"));
+      head.append(el("span"), el("span", "", "state"));
       b.append(head, el("canvas"));
       $("#ports").append(b);
       b.onclick = () => {
@@ -281,6 +288,7 @@ function render() {
         render();
       };
     }
+    $(".port-head span", b).textContent = busLabel(p.port);
     b.setAttribute("aria-pressed", String(portFilter === p.port));
     b.classList.toggle("active-filter", portFilter === p.port);
     $(".state", b).textContent = p.activity.some(Boolean) ? "Active" : "Quiet";
@@ -685,7 +693,7 @@ function openDetail(title, body) {
 }
 function eventDetails(e) {
   const info = ["#" + e.seq, stamp(e.at), "Gateway " + tracePath(e)];
-  if (e.port != null) info.push("Bus " + e.port);
+  if (e.port != null) info.push(busLabel(e.port));
   if (e.host_monotonic_ns != null)
     info.push("Host clock " + e.host_monotonic_ns + " ns");
   const endpoints = el("div", null, "frame-endpoints");
@@ -839,10 +847,13 @@ function renderDiagnostics() {
       b.last_seen_ms - a.last_seen_ms,
   );
   const groups = $("#errors");
-  for (const source of [
+  const sources = [
     "gateway",
-    ...Array.from({ length: 5 }, (_, p) => "port_" + p),
-  ]) {
+    ...state.ports.map((p) => "port_" + p.port),
+  ];
+  for (const group of groups.querySelectorAll("[data-source]"))
+    if (!sources.includes(group.dataset.source)) group.remove();
+  for (const source of sources) {
     let group = groups.querySelector("[data-source=" + source + "]");
     if (!group) {
       group = el("section", null, "counter-group");
@@ -1085,7 +1096,8 @@ function commandHelp(peer) {
   const form = $("#catalog"),
     c = catalog.commands.find((c) => c.name === form.elements.command.value);
   $("#tool-apply").hidden = !c?.can_apply;
-  readTool = c ? toolEditors($("#tool-fields"), c, catalog, peer) : null;
+  const buses = state.ports.map(({port}) => [port, busLabel(port)]);
+  readTool = c ? toolEditors($("#tool-fields"), c, catalog, peer, buses) : null;
 }
 $("#catalog").elements.command.onchange = () => commandHelp();
 $("#catalog").onsubmit = (e) => {
@@ -1101,9 +1113,14 @@ $("#catalog").onsubmit = (e) => {
     showResult(err.message);
   }
 };
-async function init() {
-  connect();
-  const ports = Array.from({ length: 5 }, (_, p) => [p, "Bus " + p]);
+function configurePortControls(indices) {
+  const masks = $("#masks"), key = [state.status.model, ...indices].join(",");
+  if (masks.dataset.ports === key) return;
+  masks.dataset.ports = key;
+  masks.replaceChildren();
+  delete $("#monitor-config").dataset.settings;
+  if (!indices.includes(portFilter)) portFilter = null;
+  const ports = indices.map((p) => [p, busLabel(p)]);
   for (const [name, title, options, checked] of [
     ["trace_ports", "Normal trace", ports, true],
     ["ack_ports", "Raw link ACK", ports, false],
@@ -1121,10 +1138,15 @@ async function init() {
       wrap.append(box, document.createTextNode(label));
       row.append(wrap);
     }
-    $("#masks").append(row);
+    masks.append(row);
   }
   for (const s of $$("select[name=port]")) choose(s, ports);
   choose($("#read-error select[name=source]"), [...ports, [5, "Gateway"]]);
+  $("#read-error").elements.source.onchange?.();
+  if (catalog.commands.length) commandHelp();
+}
+async function init() {
+  connect();
   try {
     const res = await fetch("/api/catalog");
     catalog = await res.json();

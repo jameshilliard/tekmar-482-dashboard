@@ -179,13 +179,13 @@ function wallClock() {
     ],
   };
 }
-function multi(p) {
+function multi(choices) {
   const n = el("div", null, "choice-list"),
-    checks = p.choices.map((v) => {
+    checks = choices.map(([v, label]) => {
       const l = el("label"),
-        c = check(tidy(v));
+        c = check(label);
       c.value = v;
-      l.append(c, document.createTextNode(tidy(v)));
+      l.append(c, document.createTextNode(label));
       n.append(l);
       return c;
     });
@@ -195,7 +195,7 @@ function multi(p) {
   };
 }
 
-export function toolEditors(root, operation, catalog, peer) {
+export function toolEditors(root, operation, catalog, peer, buses) {
   root.replaceChildren();
   function render(group, params) {
     const readers = [],
@@ -211,23 +211,28 @@ export function toolEditors(root, operation, catalog, peer) {
           [p.flag, "On"],
           ...(p.negative ? [[p.negative, "Off"]] : []),
         ]);
-      else if (p.choices.length)
+      else if (p.choices.length) {
+        const choices = ["port", "ports", "ack_port", "trace_port"].includes(p.name)
+          ? buses
+          : p.name === "source" && p.choices.includes("gateway")
+            ? [...buses, ["gateway", "Gateway"]]
+            : p.choices.map((v) => [v, tidy(v)]);
         w =
           p.many || p.repeat
-            ? multi(p)
+            ? multi(choices)
             : picker(
                 name,
                 [
                   ...(!p.required ? [["", "Default"]] : []),
-                  ...p.choices.map((v) => [v, tidy(v)]),
+                  ...choices,
                 ],
                 peer?.[p.name],
               );
-      else if (["probe_subnet", "io_endpoint", "peer"].includes(p.name)) {
+      } else if (["probe_subnet", "io_endpoint", "peer"].includes(p.name)) {
         const pair = () => {
           const a = picker(
               "Port or subnet",
-              range(p.name === "probe_subnet" ? 5 : 256),
+              p.name === "probe_subnet" ? buses : range(256),
             ),
             b = picker("Subnet or node", range(256));
           return {

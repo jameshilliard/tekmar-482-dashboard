@@ -24,6 +24,9 @@ _SUMMARY_KEYS = (
     "direction",
     "name",
     "port",
+    "bus_mask",
+    "ports",
+    "timestamp_ds",
     "subnet",
     "node",
     "message_id",
@@ -83,7 +86,11 @@ class TraceQuery:
 
     def matches(self, row: Row) -> bool:
         if (
-            (self.port is not None and row.get("port") != self.port)
+            (
+                self.port is not None
+                and row.get("port") != self.port
+                and self.port not in row.get("ports", ())
+            )
             or (self.layer is not None and row["layer"] != self.layer)
             or (self.direction is not None and row["direction"] != self.direction)
             or (

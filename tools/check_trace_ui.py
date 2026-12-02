@@ -5,9 +5,59 @@
 # dependencies = ["playwright>=1.48"]
 # ///
 import argparse
+import json
 from pathlib import Path
 
-from playwright.sync_api import Page, expect, sync_playwright
+from playwright.sync_api import Page, WebSocketRoute, expect, sync_playwright
+
+
+def check_boards(page: Page, url: str) -> None:
+    sockets: list[WebSocketRoute] = []
+    failures: list[str] = []
+    page.on("pageerror", lambda err: failures.append(str(err)))
+    page.route_web_socket("**/ws", lambda ws: sockets.append(ws))
+    page.goto(url)
+    page.locator("#ports").wait_for(state="attached")
+    for model, count in ((482, 5), (485, 4), (482, 5)):
+        ports = list(range(count))
+        sockets[0].send(
+            json.dumps(
+                {
+                    "type": "snapshot",
+                    "events": [],
+                    "devices": [],
+                    "device_details": {},
+                    "peers": [],
+                    "counters": [],
+                    "seq": 1,
+                    "ports": [
+                        {"port": p, "rx": 0, "tx": 0, "activity": [0]} for p in ports
+                    ],
+                    "status": {
+                        "model": model,
+                        "mode": "normal",
+                        "connection": "online",
+                        "trace_ports": ports,
+                        "ack_ports": [],
+                        "error_sources": [*ports, 5],
+                    },
+                }
+            )
+        )
+        expect(page.locator("#ports [data-port]")).to_have_count(count)
+        label = "Boiler (0)" if model == 485 else "Bus 0"
+        expect(page.locator("#ports [data-port='0'] .port-head")).to_contain_text(label)
+        assert page.locator('#raw [name="port"] option').all_text_contents() == [
+            label,
+            *(f"Bus {p}" for p in ports[1:]),
+        ]
+        page.locator('[data-page="diagnostics"]').click()
+        expect(page.locator(".counter-group")).to_have_count(count + 1)
+        assert page.locator('#masks [name="error_sources"]').evaluate_all(
+            "checks => checks.map(c => Number(c.value))"
+        ) == [*ports, 5]
+        page.locator('[data-page="monitor"]').click()
+    assert not failures, failures
 
 
 def check_inventory_paths(page: Page) -> None:
@@ -173,7 +223,9 @@ def check(page: Page, url: str, screenshots: Path | None) -> None:
     assert page.locator("#endpoint-filter").input_value()
     page.locator("#endpoint-filter").select_option("")
     page.locator('[data-page="diagnostics"]').click()
-    assert page.locator(".counter-group").count() == 6
+    expect(page.locator(".counter-group")).to_have_count(
+        page.locator('#masks [name="trace_ports"]').count() + 1
+    )
     page.locator('[data-page="monitor"]').click()
     page.locator('button[data-view="devices"]').click()
     card = page.locator('.device-record[data-device^="tha:"]:has(.thermo)').first
@@ -250,16 +302,23 @@ def main() -> None:
     parser.add_argument(
         "--screenshots", type=Path, help="existing private output directory"
     )
+    parser.add_argument(
+        "--boards-only",
+        action="store_true",
+        help="only check synthetic 482/485 topology transitions",
+    )
     args = parser.parse_args()
     with sync_playwright() as driver:
         browser = driver.chromium.launch()
         for width, height in ((1440, 900), (390, 844)):
             page = browser.new_page(viewport={"width": width, "height": height})
-            check(page, args.url, args.screenshots)
+            if args.boards_only:
+                check_boards(page, args.url)
+                print(f"{width}x{height}: 482/485 port choices and diagnostics passed")
+            else:
+                check(page, args.url, args.screenshots)
+                print(f"{width}x{height}: trace, frame inspector and inventory passed")
             page.close()
-            print(
-                f"{width}x{height}: full-width trace, stable history, frame inspector and inventory passed"
-            )
         browser.close()
 
 

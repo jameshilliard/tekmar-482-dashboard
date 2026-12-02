@@ -209,7 +209,7 @@ def create_app(
         reader = traffic()
         result = []
         try:
-            for port in range(5):
+            for port in gateway.field_ports:
                 t = await reader.port(port)
                 result.append(
                     {
@@ -243,7 +243,11 @@ def create_app(
     async def traffic_device(
         port: int, subnet: int, node: int
     ) -> dict[str, str] | None:
-        if port not in range(5) or subnet not in range(256) or node not in range(32):
+        if (
+            port not in gateway.field_ports
+            or subnet not in range(256)
+            or node not in range(32)
+        ):
             raise HTTPException(422, "Invalid native path")
         try:
             d = await traffic().device(NativePath(port, subnet, node))

@@ -24,6 +24,7 @@ from tekmar_tn4 import (
     Packet,
     ProtocolError,
     RxFlag,
+    Stock485Record,
     StockFirmwareError,
     TekmarTn4Client,
     TraceRx,
@@ -66,7 +67,8 @@ class Gateway:
             mode,
             errors,
         )
-        self.trace_ports = tuple(range(5))
+        self.field_ports = range(5)
+        self.trace_ports = tuple(self.field_ports)
         self.allow_stock = vendor
         self.ack_ports: tuple[int, ...] = ()
         self.error_sources = tuple(ErrorSource)
@@ -88,6 +90,16 @@ class Gateway:
 
     def start(self) -> None:
         self.task = asyncio.create_task(self._run(), name="gateway owner")
+
+    def configure_ports(self, ports: range) -> None:
+        if ports != self.field_ports:
+            self.field_ports = ports
+            self.trace_ports = tuple(ports)
+            self.ack_ports = ()
+            self.error_sources = tuple(
+                src for src in ErrorSource if src in ports or src == ErrorSource.GATEWAY
+            )
+        self.feed.set_ports(ports)
 
     async def stop(self) -> None:
         if self.task:
@@ -127,6 +139,7 @@ class Gateway:
                     self.vendor = isinstance(app, TekmarTn4Client)
                     self.feed.status["firmware"] = "Stock" if self.vendor else "Custom"
                     if isinstance(app, TekmarTn4Client):
+                        self.configure_ports(range(5))
                         self.feed.status.update(revision=None, features=[], panel=None)
                         await self._normal(stack, app, BridgeFeature(0))
                     else:
@@ -137,13 +150,14 @@ class Gateway:
                             profile=info.profile,
                             revision=info.revision or "unversioned",
                         )
-                        self.feed.status["panel"] = data(await bridge.panel())
-                        async with bridge.normal(select_mode=False) as control:
-                            caps = await BridgeManagement(control).capabilities()
-                        if caps is None:
+                        caps = await bridge.identify()
+                        self.configure_ports(caps.field_ports)
+                        if not caps.ports:
+                            self.feed.status["panel"] = None
                             raise ValueError(
-                                "Expected custom gateway; use --vendor for stock"
+                                "Management-only firmware; install the matching bridge image to monitor field buses"
                             )
+                        self.feed.status["panel"] = data(await bridge.panel())
                         self.feed.status.update(
                             features=[
                                 f.name.lower()
@@ -576,8 +590,8 @@ class Gateway:
         self, packet: Packet, sample: GatewayTraceGap, stamp: int | None = None
     ) -> None:
         mask = field(1, "Affected ports", "envelope")
-        mask["bits"] = [{"hi": 7, "lo": 5, "label": "Reserved"}]
-        for p in range(4, -1, -1):
+        mask["bits"] = [{"hi": 7, "lo": len(self.field_ports), "label": "Reserved"}]
+        for p in reversed(self.field_ports):
             mask["bits"].append(
                 {
                     "hi": p,
@@ -640,7 +654,63 @@ class Gateway:
                 self._wire(packet, event.outbound)
                 continue
             sample = event.decoded
-            if isinstance(sample, TraceRx):
+            if isinstance(sample, Stock485Record):
+                message = sample.message
+                fields = message.decoded
+                header, payload = native_spans(message, fields)
+                quality, reason = native_quality(message, fields, payload)
+                prefix = group(
+                    "485 UART record",
+                    [
+                        field(1, "Native record", "service"),
+                        field(1, f"Bus mask: {sample.bus_mask:#04x}", "envelope"),
+                        field(
+                            4,
+                            f"Timestamp: {sample.timestamp_ds} ticks (100 ms)",
+                            "envelope",
+                        ),
+                    ],
+                    column="record",
+                )
+                # This can reflect the host's own TX. Only Normal trace owns link counters and peers.
+                self.feed.publish(
+                    "host",
+                    "host_tx" if event.outbound else "host_rx",
+                    message.name or f"0x{message.message_id:03X}",
+                    message_id=message.message_id,
+                    bus_mask=sample.bus_mask,
+                    ports=sample.ports,
+                    timestamp_ds=sample.timestamp_ds,
+                    fields=fields,
+                    hex=packet.data.hex(),
+                    quality=quality,
+                    reason=reason,
+                    host_monotonic_ns=stamp,
+                    **diagram(
+                        packet,
+                        group("Payload · 485 UART", [prefix, header, payload]),
+                        literal_header=True,
+                    ),
+                )
+            elif (
+                packet.type == TYPE_TN4
+                and packet.data == b"\x01"
+                and not event.outbound
+            ):
+                self.feed.publish(
+                    "host",
+                    "host_rx",
+                    "485 native submission rejected",
+                    hex="01",
+                    quality="info",
+                    notice="Stock 485 rejected a host submission",
+                    **diagram(
+                        packet,
+                        field(1, "Submission rejected", "service"),
+                        literal_header=True,
+                    ),
+                )
+            elif isinstance(sample, TraceRx):
                 frame = sample.frame
                 self._native(
                     packet,
@@ -771,14 +841,21 @@ class Gateway:
                         raise ValueError(f"Invalid {name}")
                     return tuple(sorted(set(raw)))
 
-                traced = selected("trace_ports", self.trace_ports, 5)
-                acks = selected("ack_ports", self.ack_ports, 5)
+                traced = selected(
+                    "trace_ports", self.trace_ports, len(self.field_ports)
+                )
+                acks = selected("ack_ports", self.ack_ports, len(self.field_ports))
                 sources = tuple(
                     ErrorSource(s)
                     for s in selected(
                         "error_sources", tuple(int(s) for s in self.error_sources), 6
                     )
                 )
+                if any(
+                    src not in self.field_ports and src != ErrorSource.GATEWAY
+                    for src in sources
+                ):
+                    raise ValueError("Error source is not present on this gateway")
                 if (mode != "raw" and acks) or (errors and not sources):
                     raise ValueError(
                         "Link ACKs require Raw; enabled errors need at least one source"
@@ -816,11 +893,16 @@ class Gateway:
                 state = await BridgeManagement(self.client).trace_state()
                 return {
                     "port_mask": state.port_mask,
-                    "gateway_drops": [str(n) for n in state.gateway_drops],
+                    "gateway_drops": [
+                        str(state.gateway_drops[p]) for p in self.field_ports
+                    ],
                 }
             if name == "error-read" and self.diagnostics:
+                source = ErrorSource(int(values["source"]))
+                if source not in self.field_ports and source != ErrorSource.GATEWAY:
+                    raise ValueError("Error source is not present on this gateway")
                 counter = await self.diagnostics.counter(
-                    ErrorSource(int(values["source"])), ErrorReason[values["reason"]]
+                    source, ErrorReason[values["reason"]]
                 )
                 return {**data(counter), "count": str(counter.count)}
             if name == "trpc" and self.client:
@@ -855,7 +937,7 @@ class Gateway:
                 if not apply:
                     raise ValueError("Raw Send requires explicit Apply")
                 body, port = bytes.fromhex(values["hex"]), int(values["port"])
-                if port not in range(5):
+                if port not in self.field_ports:
                     raise ValueError("Invalid port")
                 async with asyncio.timeout(20):
                     outcome = await self.raw.send(port, body)

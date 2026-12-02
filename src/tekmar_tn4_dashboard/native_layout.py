@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from tekmar_tn4 import NativeFrame, StageCommand
+from tekmar_tn4 import NativeFrame, NativeMessage, StageCommand
 from tekmar_tn4._native_payloads import block_fields, control_words
 from tekmar_tn4._native_payloads.codec import SETBACK
 from tekmar_tn4._native_payloads.layouts import FIXED_BLOCKS, SETPOINT_FIELDS
@@ -281,9 +281,9 @@ def block_slots(block: int, mask: int, length: int, *, report: bool) -> list[Fie
     return result
 
 
-def payload_layout(frame: NativeFrame, fields: Values) -> list[Field]:
-    msg, raw = frame.message.name, frame.message.payload
-    if frame.message_id in StageCommand:
+def payload_layout(message: NativeMessage, fields: Values) -> list[Field]:
+    msg, raw = message.name, message.payload
+    if message.message_id in StageCommand:
         return ["target_subnet", STAGE_OUTPUT, ("target_nodes_mask", 3)]
     if msg in ("BlockReport", "BlockUpdate"):
         if msg == "BlockReport" and len(raw) >= 3:
@@ -433,20 +433,29 @@ def payload_layout(frame: NativeFrame, fields: Values) -> list[Field]:
     return list(SIMPLE.get(msg or "", ()))
 
 
-def native_spans(frame: NativeFrame, fields: Values) -> tuple[Span, Span]:
-    raw = frame.body
+def native_spans(
+    frame: NativeFrame | NativeMessage, fields: Values
+) -> tuple[Span, Span]:
+    message = frame.message if isinstance(frame, NativeFrame) else frame
+    raw = frame.body if isinstance(frame, NativeFrame) else message.to_bytes()
     used: set[str] = set()
     header = [
         flags("Priority / message", ("Message ID [9:4]", 6), ("Priority", 2)),
         flags(
-            f"ID 0x{frame.message_id:03X}", ("Subnet [7:4]", 4), ("Message ID [3:0]", 4)
+            f"ID 0x{message.message_id:03X}",
+            ("Subnet [7:4]", 4),
+            ("Message ID [3:0]", 4),
         ),
-        flags(f"Subnet 0x{frame.subnet:02X}", ("Node [5:2]", 4), ("Subnet [3:0]", 4)),
-        flags(f"Node {frame.node} / length", ("Length", 6), ("Node [1:0]", 2)),
+        flags(
+            f"Subnet 0x{message.source.subnet:02X}",
+            ("Node [5:2]", 4),
+            ("Subnet [3:0]", 4),
+        ),
+        flags(f"Node {message.source.node} / length", ("Length", 6), ("Node [1:0]", 2)),
     ]
     result: list[Span] = []
     index = 0
-    for field in [*header, *payload_layout(frame, fields)]:
+    for field in [*header, *payload_layout(message, fields)]:
         if index >= len(raw):
             break
         if isinstance(field, Packed):
@@ -464,7 +473,7 @@ def native_spans(frame: NativeFrame, fields: Values) -> tuple[Span, Span]:
                 bit: Bit = {"hi": pos + width - 1, "lo": pos, "label": name}
                 if (
                     name == "Unmapped"
-                    or (name.startswith("Message ID") and frame.message.name is None)
+                    or (name.startswith("Message ID") and message.name is None)
                     or (name == "Reserved" and value)
                 ):
                     bit["coverage"] = "unknown"

@@ -173,15 +173,16 @@ def management_fields(message: TrpcPacket) -> list[tuple[int, str]] | None:
 
 
 def native_quality(
-    frame: NativeFrame, meaning: Values, payload: Span
+    frame: NativeFrame | NativeMessage, meaning: Values, payload: Span
 ) -> tuple[str, str]:
+    message = frame.message if isinstance(frame, NativeFrame) else frame
     if "truncated" in meaning:
         return (
             "error",
-            f"Truncated {frame.message.name or 'native'} payload: {meaning['truncated']}",
+            f"Truncated {message.name or 'native'} payload: {meaning['truncated']}",
         )
-    if frame.message.name is None:
-        return "partial", f"Unrecognized native message ID 0x{frame.message_id:03X}"
+    if message.name is None:
+        return "partial", f"Unrecognized native message ID 0x{message.message_id:03X}"
     if any(
         ("reserved" in k and v not in (0, "0", "0x00"))
         or any(tag in k for tag in ("extension_hex", "unknown", "opaque", "unresolved"))

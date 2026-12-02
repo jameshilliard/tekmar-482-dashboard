@@ -8,6 +8,7 @@ from tekmar_tn4 import (
     CaptureGap,
     DeviceTraffic,
     DiscoveredDevice,
+    ErrorSource,
     FrameCounts,
     GatewayEndpoint,
     GatewayTraceGap,
@@ -329,6 +330,26 @@ class ServerTests(unittest.TestCase):
         reader.device.assert_awaited_once_with(path)
         self.assertEqual(client.get("/api/traffic/2/66/32").status_code, 422)
 
+    def test_485_uses_only_advertised_ports_and_keeps_gateway_error_source(
+        self,
+    ) -> None:
+        client, gw = self.make_client()
+        gw.configure_ports(range(4))
+        self.assertEqual(gw.trace_ports, (0, 1, 2, 3))
+        self.assertEqual(
+            gw.error_sources, (*map(ErrorSource, range(4)), ErrorSource.GATEWAY)
+        )
+        self.assertEqual(
+            [p["port"] for p in client.get("/api/state").json()["ports"]],
+            list(range(4)),
+        )
+        gw.trace_ports = (1,)
+        gw.configure_ports(range(4))
+        self.assertEqual(gw.trace_ports, (1,))
+        self.assertEqual(client.get("/api/traffic/4/0/1").status_code, 422)
+        gw.configure_ports(range(5))
+        self.assertEqual(gw.trace_ports, tuple(range(5)))
+
     def test_trace_drop_totals_are_exact_at_the_browser_boundary(self) -> None:
         client, gw = self.make_client()
         gw.feed.status["connection"] = "online"
@@ -410,6 +431,27 @@ class ServerTests(unittest.TestCase):
 
 
 class DeviceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_485_uart_copies_are_not_field_observations(self) -> None:
+        gw = Gateway(ENDPOINT)
+        gw.configure_ports(range(4))
+        trace = NormalTrace(8)
+        body = bytes.fromhex("7f700000")
+        trace.record(Packet(1, bytes.fromhex("00 08 02000000") + body), outbound=False)
+        trace.record(
+            Packet(0xD0, bytes.fromhex("00 03 c8000000") + body + bytes(1)),
+            outbound=False,
+        )
+        trace.record(Packet(1, b"\x01"), outbound=False)
+        trace.finish()
+        await gw._normal_frames(trace)
+        copy, peer, rejection = gw.feed.events
+        self.assertEqual(
+            (copy["layer"], copy["ports"], copy["timestamp_ds"]), ("host", (3,), 2)
+        )
+        self.assertEqual((peer["port"], peer["gateway_ms"]), (3, 200))
+        self.assertEqual(rejection["name"], "485 native submission rejected")
+        self.assertEqual([p["rx"] for p in gw.feed.ports], [0, 0, 0, 1])
+
     async def test_ordered_gateway_loss_is_not_an_invalid_frame(self) -> None:
         gateway = Gateway(ENDPOINT)
         trace = NormalTrace(4)

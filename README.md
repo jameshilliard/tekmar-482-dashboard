@@ -21,10 +21,18 @@ stock firmware and TCP bridges default to 9600. Use `--baudrate` to override
 either default. The custom firmware is the default. Use `--vendor` to monitor
 stock tRPC without native tracing or gateway error counters.
 
+Custom images support both 482 hardware profiles and the 485 carrier. A 485
+has four field buses (0 through 3); the dashboard uses the advertised ports
+for traces, diagnostics and controls. In Normal mode the 485 accepts its
+original native UART packets alongside tRPC. Stock UART records use bus
+masks and 100 ms timestamps. The dashboard shows those copies on the host
+side; only the independent Normal trace counts actual bus traffic.
+
 On every connection the dashboard checks the build bundled with the Python
 client. It leaves a matching gateway alone, updates an older custom build,
-and provisions a positively identified LPC2146 bootloader. Stock firmware
-cannot request that handoff: the dashboard displays the
+and provisions a positively identified bootloader with a matching board
+identity. A shared LPC2146 chip ID alone does not select an image. Stock 482
+firmware cannot request that handoff: the dashboard displays the
 [official Test-button procedure](https://www.watts.com/our-story/brands/tekmar/482firmware)
 and retries automatically. With `--vendor` it can monitor stock tRPC until
 the operator puts the gateway into update mode. A source checkout without a

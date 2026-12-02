@@ -63,14 +63,19 @@ class Feed:
             "features": [],
             "revision": None,
         }
-        self.ports: list[Row] = [
-            {"port": p, "rx": 0, "tx": 0, "invalid": 0, "last": None} for p in range(5)
-        ]
-        self.bins: list[deque[tuple[int, int]]] = [
-            deque(maxlen=WINDOW) for _ in self.ports
-        ]
+        self.ports: list[Row] = []
+        self.bins: list[deque[tuple[int, int]]] = []
+        self.set_ports(range(5))
         self.counters: dict[str, Row] = {}
         self.reset_sources()
+
+    def set_ports(self, ports: range) -> None:
+        if len(self.ports) == len(ports):
+            return
+        self.ports = [
+            {"port": p, "rx": 0, "tx": 0, "invalid": 0, "last": None} for p in ports
+        ]
+        self.bins = [deque(maxlen=WINDOW) for _ in ports]
 
     def reset_sources(self) -> None:
         self.inventory: dict[int, Row] = {}
