@@ -1,4 +1,5 @@
 import { TraceHistory } from "./history.js";
+import { qualityFilter, verdict } from "./instruments.js";
 import { wireDiagram } from "./wire.js";
 
 const flow = { to_gateway: "TX", to_client: "RX", filtered: "Filtered" };
@@ -26,6 +27,7 @@ export class ClientInspector {
   constructor(open) {
     this.open = open;
     this.select = document.querySelector("#client-select");
+    this.quality = qualityFilter(document.querySelector("#client-quality"), () => this.render());
     this.status = document.querySelector("#client-trace-status");
     this.history = new TraceHistory(
       document.querySelector("#client-trace"),
@@ -79,8 +81,15 @@ export class ClientInspector {
     this.events = [];
     this.seq = this.skipped = 0;
     this.status.textContent = "";
-    this.history.update([], id);
+    this.render();
     this.load();
+  }
+  render() {
+    const quality = this.quality.value;
+    const rows = quality ? this.events.filter((e) => verdict(e) === quality) : this.events;
+    this.history.update(rows, JSON.stringify([this.id, quality]));
+    this.status.textContent = this.id == null ? "" : rows.length + " records" +
+      (this.skipped ? " · earlier records expired" : "");
   }
   update(clients) {
     this.sessions = [...(clients?.active || []), ...(clients?.recent || [])];
@@ -123,11 +132,7 @@ export class ClientInspector {
       this.events = this.events.concat(batch.events).slice(-256);
       this.seq = batch.seq;
       this.skipped += batch.skipped;
-      this.history.update(this.events, this.id);
-      this.status.textContent =
-        this.events.length +
-        " records" +
-        (this.skipped ? " · earlier records expired" : "");
+      this.render();
     } catch (e) {
       if (!ctrl.signal.aborted) this.status.textContent = e.message;
     } finally {

@@ -851,6 +851,9 @@ dialog .work-form button {
   min-width: 0;
   max-width: min(17rem, 65vw);
 }
+.section-head > .device-filter + .device-filter {
+  margin-inline-start: 0;
+}
 .frame-endpoints {
   display: flex;
   flex-wrap: wrap;

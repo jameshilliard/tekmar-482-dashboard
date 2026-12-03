@@ -1,6 +1,6 @@
 import { TraceHistory } from "./history.js";
 import { Endpoints } from "./endpoints.js";
-import { badge, live, tracePath, verdict } from "./instruments.js";
+import { badge, live, qualityFilter, tracePath, verdict } from "./instruments.js";
 import { parameters } from "./parameters.js";
 import { wireDiagram } from "./wire.js";
 
@@ -98,6 +98,7 @@ export class TraceTabs {
   constructor(root, open, changed) {
     this.active = "tn4";
     this.chosen = false;
+    this.quality = qualityFilter(root.querySelector("#quality-filter"), changed);
     this.devices = new Endpoints(
       root.querySelector("#endpoint-filter"),
       changed,
@@ -179,7 +180,11 @@ export class TraceTabs {
     this.devices.update(devices, peers);
   }
   matches(e) {
-    return protocol(e) === this.active && this.devices.allows(e);
+    return (
+      protocol(e) === this.active &&
+      (!this.quality.value || verdict(e) === this.quality.value) &&
+      this.devices.allows(e)
+    );
   }
   update(events, filter) {
     this.views.get(this.active).history.update(events, filter);

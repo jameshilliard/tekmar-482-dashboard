@@ -107,6 +107,14 @@ export function verdict(e) {
     e.quality || (["system", "operator"].includes(e.layer) ? "info" : "partial")
   );
 }
+export function qualityFilter(select, changed) {
+  for (const [value, name] of Object.entries({
+    "": "All statuses", good: "Decoded", partial: "Unmapped / partial",
+    error: "Invalid", info: "Informational",
+  })) select.add(new Option(name, value));
+  select.addEventListener("change", changed);
+  return select;
+}
 export function badge(e) {
   const grade = verdict(e);
   const value =
