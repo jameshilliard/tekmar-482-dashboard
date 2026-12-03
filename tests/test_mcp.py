@@ -1,3 +1,4 @@
+import argparse
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -8,6 +9,7 @@ from tekmar_tn4_dashboard.app import create_app
 from tekmar_tn4_dashboard.feed import Feed, Row
 from tekmar_tn4_dashboard.gateway import Gateway
 from tekmar_tn4_dashboard.history import History, TraceQuery
+from tekmar_tn4_dashboard.main import dns_hostname
 
 HEADERS = {
     "Accept": "application/json, text/event-stream",
@@ -93,12 +95,16 @@ class HistoryTests(unittest.TestCase):
 
 class McpHttpTests(unittest.TestCase):
     def server(
-        self, *, token: str | None = None, enabled: bool = True
+        self,
+        *,
+        token: str | None = None,
+        enabled: bool = True,
+        hosts: tuple[str, ...] = (),
     ) -> tuple[TestClient, Gateway]:
         gateway = Gateway(GatewayEndpoint.tcp("192.0.2.1", 3001))
         self.enterContext(patch.object(gateway, "start"))
         self.enterContext(patch.object(gateway, "stop", new_callable=AsyncMock))
-        app = create_app(gateway, mcp_enabled=enabled, mcp_token=token)
+        app = create_app(gateway, mcp_enabled=enabled, mcp_token=token, mcp_hosts=hosts)
         return self.enterContext(
             TestClient(app, base_url="http://127.0.0.1:8482")
         ), gateway
@@ -256,3 +262,44 @@ class McpHttpTests(unittest.TestCase):
         client, _ = self.server(enabled=False)
         self.assertEqual(client.get("/mcp").status_code, 404)
         self.assertEqual(client.get("/").status_code, 200)
+
+    def test_exact_alias_preserves_host_origin_and_auth_checks(self) -> None:
+        alias = "gateway.example.net"
+        client, _ = self.server(hosts=(alias,), token="diagnostics-token")
+        payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        headers = {
+            **HEADERS,
+            "Host": f"{alias.upper()}:8482",
+            "Authorization": "Bearer diagnostics-token",
+        }
+        for extra, status in (
+            ({}, 200),
+            ({"Origin": f"http://{alias}:8482"}, 200),
+            ({"Host": "other.example.net:8482"}, 421),
+            ({"Host": f"other.{alias}:8482"}, 421),
+            ({"Origin": "http://other.example.net:8482"}, 403),
+            ({"Authorization": ""}, 401),
+        ):
+            with self.subTest(extra=extra):
+                self.assertEqual(
+                    client.post(
+                        "/mcp", json=payload, headers={**headers, **extra}
+                    ).status_code,
+                    status,
+                )
+
+    def test_alias_option_takes_only_dns_names(self) -> None:
+        self.assertEqual(dns_hostname("GATEWAY.example.net"), "gateway.example.net")
+        for alias in (
+            "",
+            "*.example.net",
+            "example.net:8482",
+            "https://example.net",
+            "gateway..net",
+            "a" * 64,
+        ):
+            with (
+                self.subTest(alias=alias),
+                self.assertRaises(argparse.ArgumentTypeError),
+            ):
+                dns_hostname(alias)

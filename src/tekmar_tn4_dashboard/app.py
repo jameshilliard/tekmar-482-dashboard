@@ -67,8 +67,9 @@ def create_app(
     *,
     mcp_enabled: bool = True,
     mcp_token: str | None = None,
+    mcp_hosts: tuple[str, ...] = (),
 ) -> FastAPI:
-    local_names = {socket.gethostname(), socket.getfqdn(), "localhost"}
+    local_names = {socket.gethostname(), socket.getfqdn(), "localhost", *mcp_hosts}
     mcp = diagnostics_server(gateway.feed) if mcp_enabled else None
     mcp_http = (
         mcp.streamable_http_app(
