@@ -11,13 +11,17 @@ from unittest.mock import AsyncMock, patch
 from check_viewfinder_ui import serve
 from playwright.sync_api import expect, sync_playwright
 from tekmar_tn4 import (
+    DeviceTraffic,
+    FrameCounts,
     GatewayEndpoint,
     NativeAddress,
     NativeBlockBatch,
     NativeBlockQuery,
     NativeFrame,
     NativeMessage,
+    NativePath,
     TekmarTn4Client,
+    TrafficCounters,
     TxResult,
     TxStatus,
 )
@@ -69,6 +73,11 @@ def main() -> None:
             )
             gateway.client = AsyncMock(spec=TekmarTn4Client)
             path = NativeAddress(0x13, 3)
+            native_path = NativePath(1, path.subnet, path.node)
+            counts = DeviceTraffic(native_path, FrameCounts(2**64 - 1, 0, 0, 0))
+            counters = AsyncMock(spec=TrafficCounters)
+            counters.device.side_effect = [counts, None, TimeoutError(), counts]
+            gateway.traffic = counters
             address = path.tha_address(1)
             assert address is not None
             # Known 530 with catalog candidates, extra observations and indexed reports.
@@ -247,11 +256,25 @@ def main() -> None:
                     heat.get_by_role("button", name="Adjust heat setpoints").click()
                     heat.get_by_role("button", name="Increase").click()
                     expect(heat.locator("output")).to_have_text("20.5 °C")
-                    modal.get_by_role("button", name="Traffic", exact=True).click()
-                    expect(config).to_be_hidden()
-                    modal.get_by_role(
+                    counters.device.assert_not_awaited()
+                    show_traffic = modal.get_by_role(
+                        "button", name="Traffic", exact=True
+                    )
+                    show_config = modal.get_by_role(
                         "button", name="Configuration", exact=True
-                    ).click()
+                    )
+                    for outcome in (
+                        "18,446,744,073,709,551,615",
+                        "Path not tracked",
+                        "Could not read gateway counters",
+                        "18,446,744,073,709,551,615",
+                    ):
+                        show_traffic.click()
+                        expect(config).to_be_hidden()
+                        expect(modal.locator(".traffic-panel")).to_contain_text(outcome)
+                        show_config.click()
+                    assert counters.device.await_count == 4
+                    counters.device.assert_awaited_with(native_path)
                     refresh = modal.get_by_role("button", name="Refresh blocks")
                     refresh.click()
                     expect(page.locator("#confirm")).to_be_hidden()

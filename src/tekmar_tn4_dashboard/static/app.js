@@ -1,5 +1,5 @@
 import { rawEditor, toolEditors, transactionEditors } from "./controls.js";
-import { trafficPanel } from "./traffic.js";
+import { syncTrafficPanels, trafficPanel } from "./traffic.js";
 import { parameters as facts, thermostatSummary } from "./parameters.js";
 import { deviceCard, instrument, tracePath, packet } from "./instruments.js";
 import { TraceTabs } from "./traces.js";
@@ -114,6 +114,7 @@ function setPage(which) {
   );
   for (const id of ["monitor", "operations", "diagnostics", "clients", "viewfinder"])
     $("#" + id).hidden = id !== which;
+  syncTrafficPanels();
   $$("[data-page]").forEach((b) =>
     b.classList.toggle("selected", b.dataset.page === which),
   );
@@ -558,6 +559,7 @@ function deviceSections(groups) {
         b.setAttribute("aria-pressed", String(b === toggle));
         p.hidden = p !== page;
       }
+      syncTrafficPanels();
     });
     toggle.setAttribute("aria-pressed", String(!panels.length));
     page.hidden = Boolean(panels.length);
@@ -812,6 +814,7 @@ function openDetail(title, body) {
   $("#detail-title").textContent = title;
   $("#detail-body").replaceChildren(...body);
   if (!$("#detail").open) $("#detail").showModal();
+  syncTrafficPanels();
   updateBlockPanels();
 }
 function eventDetails(e) {

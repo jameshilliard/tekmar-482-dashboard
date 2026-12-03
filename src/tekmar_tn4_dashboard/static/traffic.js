@@ -8,6 +8,24 @@ const labels = {
   rx_untracked: "RX untracked",
   tx_unattributed: "TX unattributed",
 };
+const readers = new WeakMap(), active = new Map();
+const visible = panel => panel.isConnected && !document.hidden && !panel.closest("[hidden], dialog:not([open])");
+
+export function syncTrafficPanels() {
+  for (const [panel, controller] of active) {
+    if (visible(panel)) continue;
+    controller.abort();
+    active.delete(panel);
+  }
+  for (const panel of document.querySelectorAll(".traffic-panel")) {
+    if (active.has(panel) || !visible(panel)) continue;
+    const controller = new AbortController();
+    active.set(panel, controller);
+    readers.get(panel)(controller.signal);
+  }
+}
+document.addEventListener("visibilitychange", syncTrafficPanels);
+document.addEventListener("close", syncTrafficPanels, true);
 const node = (tag, text) => {
   const el = document.createElement(tag);
   if (text != null) el.textContent = text;
@@ -42,8 +60,8 @@ export function trafficPanel(path = null, nameFor = () => null) {
   const url = path
     ? "/api/traffic/" + [path.port, path.subnet, path.node].join("/")
     : "/api/traffic/ports";
-  async function fetchData(url) {
-    const response = await fetch(url);
+  async function fetchData(url, signal) {
+    const response = await fetch(url, {signal});
     if (!response.ok)
       throw Error(
         response.status === 409
@@ -52,12 +70,13 @@ export function trafficPanel(path = null, nameFor = () => null) {
       );
     return response.json();
   }
-  async function tick() {
-    if (!panel.isConnected || panel.closest("[hidden], dialog:not([open])"))
-      return;
-    if (!document.hidden) {
+  readers.set(panel, signal => {
+    let timer;
+    signal.addEventListener("abort", () => clearTimeout(timer), {once: true});
+    async function tick() {
       try {
-        const data = await fetchData(url);
+        const data = await fetchData(url, signal);
+        if (signal.aborted) return;
         result.replaceChildren(
           data == null
             ? node("small", "Path not tracked")
@@ -69,19 +88,23 @@ export function trafficPanel(path = null, nameFor = () => null) {
               ),
         );
       } catch (err) {
-        result.textContent = err.message;
+        if (!signal.aborted) result.textContent = err.message;
       }
+      if (!signal.aborted) timer = setTimeout(tick, 10000);
     }
-    setTimeout(tick, 10000);
-  }
+    tick();
+  });
   if (!path) {
     const button = node("button", "Read per-device totals"),
       devices = node("div");
     button.type = "button";
     button.onclick = async () => {
+      const signal = active.get(panel)?.signal;
+      if (!signal) return;
       button.disabled = true;
       try {
-        const rows = await fetchData("/api/traffic/devices");
+        const rows = await fetchData("/api/traffic/devices", signal);
+        if (signal.aborted) return;
         devices.replaceChildren(
           table(
             rows.map((r) => {
@@ -97,13 +120,12 @@ export function trafficPanel(path = null, nameFor = () => null) {
           ),
         );
       } catch (err) {
-        devices.textContent = err.message;
+        if (!signal.aborted) devices.textContent = err.message;
       } finally {
         button.disabled = false;
       }
     };
     panel.append(button, devices);
   }
-  queueMicrotask(tick);
   return panel;
 }
