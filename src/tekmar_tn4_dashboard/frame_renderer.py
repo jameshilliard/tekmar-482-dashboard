@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from time import monotonic_ns
 from typing import Any
 
 from tekmar_tn4 import (
@@ -213,8 +214,34 @@ class FrameRenderer:
         *,
         literal_header: bool = False,
         captures: bool = True,
+        stamp: int | None = None,
     ) -> None:
         direction = "host_tx" if tx else "host_rx"
+        if not literal_header and packet.type == TYPE_NORMAL_TRACE:
+            self._normal_trace(
+                TracePacket(stamp if stamp is not None else monotonic_ns(), tx, packet)
+            )
+            return
+        if not literal_header and packet.type == TYPE_TN4:
+            # Stock 485 copies/submissions are not field observations. Raw uses
+            # the same packet type; its actual captures must pass through below.
+            if Stock485Record.decode(packet.data) is not None:
+                return
+            if not tx and packet.data == b"\x01":
+                self.feed.publish(
+                    "host",
+                    "host_rx",
+                    "485 native submission rejected",
+                    hex="01",
+                    quality="info",
+                    notice="Stock 485 rejected a host submission",
+                    **diagram(
+                        packet,
+                        field(1, "Submission rejected", "service"),
+                        stock_485=True,
+                    ),
+                )
+                return
         try:
             if packet.type == TYPE_TRPC:
                 self._trpc(
@@ -339,66 +366,11 @@ class FrameRenderer:
             **diagram(packet, group("Payload · Raw", parts), literal_header=True),
         )
 
-    def normal_packet(self, event: TracePacket) -> None:
+    def _normal_trace(self, event: TracePacket) -> None:
         packet = event.packet
         stamp = event.host_monotonic_ns
-        if packet.type == TYPE_TRPC:
-            self._wire(packet, event.outbound)
-            return
         sample = event.decoded
-        if isinstance(sample, Stock485Record):
-            message = sample.message
-            fields = message.decoded
-            header, payload = native_spans(message, fields)
-            quality, reason = native_quality(message, fields, payload)
-            prefix = group(
-                "485 UART record",
-                [
-                    field(1, "Native record", "service"),
-                    field(1, f"Bus mask: {sample.bus_mask:#04x}", "envelope"),
-                    field(
-                        4,
-                        f"Timestamp: {sample.timestamp_ds} ticks (100 ms)",
-                        "envelope",
-                    ),
-                ],
-                column="record",
-            )
-            # This can reflect the host's own TX. Only Normal trace owns link counters and peers.
-            self.feed.publish(
-                "host",
-                "host_tx" if event.outbound else "host_rx",
-                message.name or f"0x{message.message_id:03X}",
-                message_id=message.message_id,
-                bus_mask=sample.bus_mask,
-                ports=sample.ports,
-                timestamp_ds=sample.timestamp_ds,
-                fields=fields,
-                hex=packet.data.hex(),
-                quality=quality,
-                reason=reason,
-                host_monotonic_ns=stamp,
-                **diagram(
-                    packet,
-                    group("Payload · 485 UART", [prefix, header, payload]),
-                    stock_485=True,
-                ),
-            )
-        elif packet.type == TYPE_TN4 and packet.data == b"\x01" and not event.outbound:
-            self.feed.publish(
-                "host",
-                "host_rx",
-                "485 native submission rejected",
-                hex="01",
-                quality="info",
-                notice="Stock 485 rejected a host submission",
-                **diagram(
-                    packet,
-                    field(1, "Submission rejected", "service"),
-                    stock_485=True,
-                ),
-            )
-        elif isinstance(sample, TraceRx):
+        if isinstance(sample, TraceRx):
             frame = sample.frame
             self._native(
                 packet,
@@ -432,7 +404,7 @@ class FrameRenderer:
             self._invalid(packet, sample, host_monotonic_ns=stamp)
         elif isinstance(sample, GatewayTraceGap):
             self._capture_gap(packet, sample, stamp)
-        elif packet.type == TYPE_NORMAL_TRACE:
+        else:
             known = not packet.data or packet.data[0] in (0, 1, 4, 5)
             self.feed.publish(
                 "tpck",
@@ -447,8 +419,6 @@ class FrameRenderer:
                 host_monotonic_ns=stamp,
                 **opaque(packet),
             )
-        else:
-            self._wire(packet, event.outbound)
 
 
 class ReplayDecoder(FrameRenderer):
@@ -456,6 +426,43 @@ class ReplayDecoder(FrameRenderer):
 
     def __init__(self) -> None:
         super().__init__(Feed(capacity=1), observe_devices=False)
+
+    @staticmethod
+    def _archived_485(row: Row, packet: Packet, record: Stock485Record) -> Row:
+        """Decode previously recorded host envelopes without feeding them back into capture."""
+        message = record.message
+        fields = message.decoded
+        header, payload = native_spans(message, fields)
+        quality, reason = native_quality(message, fields, payload)
+        prefix = group(
+            "485 UART record",
+            [
+                field(1, "Native record", "service"),
+                field(1, f"Bus mask: {record.bus_mask:#04x}", "envelope"),
+                field(
+                    4, f"Timestamp: {record.timestamp_ds} ticks (100 ms)", "envelope"
+                ),
+            ],
+            column="record",
+        )
+        return {
+            "layer": "host",
+            "direction": row["direction"],
+            "name": message.name or f"0x{message.message_id:03X}",
+            "message_id": message.message_id,
+            "bus_mask": record.bus_mask,
+            "ports": record.ports,
+            "timestamp_ds": record.timestamp_ds,
+            "hex": packet.data.hex(),
+            "fields": fields,
+            "quality": quality,
+            "reason": reason,
+            **diagram(
+                packet,
+                group("Payload · 485 UART", [prefix, header, payload]),
+                stock_485=row["wire_format"] == "485",
+            ),
+        }
 
     def replay(self, row: Row) -> Row:
         """Decode one archived record in isolation. No gateway or device I/O."""
@@ -469,10 +476,13 @@ class ReplayDecoder(FrameRenderer):
         outbound = row["direction"] == "host_tx"
         self.field_ports = range(row["field_port_count"])
         self.feed.status["alert_inputs"] = [] if row["local_alerts"] else None
-        if dialect == "raw":
-            self._wire(packet, outbound, literal_header=True)
-        else:
-            self.normal_packet(
-                TracePacket(row.get("host_monotonic_ns", 0), outbound, packet)
-            )
+        if dialect != "raw" and packet.type == TYPE_TN4:
+            if (stock := Stock485Record.decode(packet.data)) is not None:
+                return self._archived_485(row, packet, stock)
+        self._wire(
+            packet,
+            outbound,
+            literal_header=dialect == "raw",
+            stamp=row.get("host_monotonic_ns") or 0,
+        )
         return self.feed.events[-1]

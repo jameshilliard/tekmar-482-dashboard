@@ -569,26 +569,48 @@ class ServerTests(unittest.TestCase):
 
 
 class DeviceTests(unittest.IsolatedAsyncioTestCase):
-    async def test_485_uart_copies_are_not_field_observations(self) -> None:
+    async def test_only_dedicated_records_trace_normal_bus_activity(self) -> None:
         gw = Gateway(ENDPOINT)
         gw.configure_ports(range(4))
-        trace = NormalTrace(8)
+        trace = NormalTrace(16)
         body = bytes.fromhex("7f700000")
-        trace.record(Packet(1, bytes.fromhex("00 08 02000000") + body), outbound=False)
+        copy = Packet(1, bytes.fromhex("00 08 02000000") + body)
+        for tx in (False, True):
+            trace.record(copy, outbound=tx)
+        for port in (3, 2, 3):
+            trace.record(
+                Packet(
+                    0xD0, bytes((0, port)) + bytes.fromhex("c8000000") + body + b"\x00"
+                ),
+                outbound=False,
+            )
         trace.record(
-            Packet(0xD0, bytes.fromhex("00 03 c8000000") + body + bytes(1)),
+            Packet(
+                0xD0, bytes.fromhex("01 03 c9000000") + body + bytes.fromhex("06 00")
+            ),
             outbound=False,
         )
         trace.record(Packet(1, b"\x01"), outbound=False)
+        trace.record(Packet(1, b"\xff"), outbound=False)
         trace.finish()
         await gw._normal_frames(trace)
-        copy, peer, rejection = gw.feed.events
+        rx1, rx2, repeat, sent, rejection, unknown = gw.feed.events
         self.assertEqual(
-            (copy["layer"], copy["ports"], copy["timestamp_ds"]), ("host", (3,), 2)
+            [
+                (r["layer"], r["direction"], r["port"], r["gateway_ms"])
+                for r in (rx1, rx2, repeat, sent)
+            ],
+            [
+                ("tn4", "rx", 3, 200),
+                ("tn4", "rx", 2, 200),
+                ("tn4", "rx", 3, 200),
+                ("tn4", "tx", 3, 201),
+            ],
         )
-        self.assertEqual((peer["port"], peer["gateway_ms"]), (3, 200))
+        self.assertEqual((sent["origin"], sent["outcome"]), ("stock_host", "ack"))
         self.assertEqual(rejection["name"], "485 native submission rejected")
-        self.assertEqual([p["rx"] for p in gw.feed.ports], [0, 0, 0, 1])
+        self.assertEqual((unknown["layer"], unknown["quality"]), ("tpck", "partial"))
+        self.assertEqual([p["rx"] for p in gw.feed.ports], [0, 0, 1, 2])
 
     async def test_ordered_gateway_loss_is_not_an_invalid_frame(self) -> None:
         gateway = Gateway(ENDPOINT)

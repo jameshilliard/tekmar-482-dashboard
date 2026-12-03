@@ -24,9 +24,11 @@ stock tRPC without native tracing or gateway error counters.
 Custom images support both 482 hardware profiles and the 485 carrier. A 485
 has four field buses (0 through 3); the dashboard uses the advertised ports
 for traces, diagnostics and controls. In Normal mode the 485 accepts its
-original native UART packets alongside tRPC. Stock UART records use bus
-masks and 100 ms timestamps. The dashboard shows those copies on the host
-side; only the independent Normal trace counts actual bus traffic.
+original native UART packets alongside tRPC. For bus traffic, the dashboard
+records only the dedicated per-port RX and TX trace, not the 485 compatibility
+copies or host submissions. A submission rejection is still a host event.
+Identical payloads on different ports, and repeated transmissions on one port,
+remain separate observations. Raw mode still captures its native frames.
 
 On a 485 the network monitor also shows the three local alert inputs,
 separate from the field buses. Normal mode reads them once on connection
@@ -202,7 +204,10 @@ uncommitted batch. Captures contain device traffic: keep them private.
 ### Viewfinder
 
 Open **Viewfinder → History** to browse newest-first by layer, captured decode
-status, bus, or local date/time. Pages stay at a fixed capture watermark until
+status, bus, or local date/time. It opens on **tN4 bus** when bus observations
+exist, otherwise **All layers**. Select **tRPC** for host requests and replies.
+Older 485 host envelopes remain inspectable under **Host** or **All layers**;
+no archive or pin is rewritten. Pages stay at a fixed capture watermark until
 you refresh or change a filter. Select a row to inspect its original wire bytes
 with the current decoder. Capture gaps are records, not invalid packets.
 

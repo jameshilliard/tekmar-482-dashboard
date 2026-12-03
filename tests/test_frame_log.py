@@ -8,7 +8,6 @@ from unittest.mock import patch
 
 import aiosqlite
 from tekmar_tn4 import Packet
-from tekmar_tn4.normal_trace import TracePacket
 from tekmar_tn4.packet import TYPE_NORMAL_TRACE, TYPE_TN4
 
 from tekmar_tn4_dashboard.feed import Feed
@@ -249,16 +248,11 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
         )  # Valid NetworkError, not an invalid link frame.
         async with FrameLog(self.path) as archive:
             feed.frame_log = archive
-            live.normal_packet(
-                TracePacket(
-                    42, False, Packet(TYPE_NORMAL_TRACE, bytes(6) + body + b"\x01")
-                )
+            live._wire(
+                Packet(TYPE_NORMAL_TRACE, bytes(6) + body + b"\x01"), False, stamp=42
             )
-            live.normal_packet(
-                TracePacket(
-                    43, True, Packet(TYPE_TN4, bytes.fromhex("00 02 00000000") + body)
-                )
-            )
+            for tx in (True, False):
+                live._wire(Packet(TYPE_TN4, bytes.fromhex("00 02 00000000") + body), tx)
             live._wire(Packet(TYPE_TN4, bytes(6) + body), False, literal_header=True)
             live._wire(
                 Packet(TYPE_TN4, bytes.fromhex("04 01 00000000 02 0800 aa")),
@@ -267,11 +261,10 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
             )
             live._wire(Packet(6, bytes.fromhex("02 07010000 8000")), False)
         stored = (await archive.page(FrameRange(), 10))["records"]
-        matched = (await archive.page(FrameRange(layer="host", port=1), 10))["records"]
-        self.assertEqual([r["id"] for r in matched], [2])
         self.assertEqual(
-            [r["wire_format"] for r in stored], ["tpck", "485", "raw", "raw", "tpck"]
+            [r["wire_format"] for r in stored], ["tpck", "raw", "raw", "tpck"]
         )
+        self.assertEqual([r["seq"] for r in stored], [1, 2, 3, 4])
         replay = ReplayDecoder()
         for row in stored:
             with self.subTest(row=row["id"]):
@@ -285,4 +278,31 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
                     "direction",
                 ):
                     self.assertEqual(result.get(k), row.get(k), k)
-        self.assertEqual(stored[3]["quality"], "error")
+        self.assertEqual(stored[2]["quality"], "error")
+
+    async def test_historical_485_data_envelopes_remain_replayable(self) -> None:
+        wire = "ca0c010002020000007d7041c28020a135"
+        replay = ReplayDecoder()
+        for dialect in ("485", "tpck"):
+            for direction in ("host_rx", "host_tx"):
+                with self.subTest(dialect=dialect, direction=direction):
+                    row = replay.replay(
+                        {
+                            "wire_hex": wire,
+                            "wire_format": dialect,
+                            "direction": direction,
+                            "field_port_count": 4,
+                            "local_alerts": True,
+                        }
+                    )
+                    self.assertEqual(
+                        (row["wire_hex"], row["wire_format"]), (wire, dialect)
+                    )
+                    self.assertEqual(
+                        (row["name"], row["quality"]), ("NetworkError", "good")
+                    )
+                    self.assertEqual(
+                        (row["layer"], row["direction"]), ("host", direction)
+                    )
+                    self.assertEqual((row["ports"], row["timestamp_ds"]), ((1,), 2))
+                    self.assertTrue(row["layout"])

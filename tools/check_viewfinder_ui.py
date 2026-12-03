@@ -5,6 +5,8 @@ import asyncio
 import os
 import socket
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -19,13 +21,18 @@ from tekmar_tn4_dashboard.frame_log import FrameLog
 from tekmar_tn4_dashboard.frame_renderer import FrameRenderer
 
 
-async def seed(path: Path) -> str:
+async def seed(path: Path, *, bus: bool) -> str:
     async with FrameLog(path) as log:
         feed = Feed()
         feed.frame_log = log
         renderer = FrameRenderer(feed)
-        for _ in range(40):
-            renderer._wire(Packet(6, bytes.fromhex("02 07010000 8000")), False)
+        if bus:
+            for _ in range(40):
+                renderer._wire(
+                    Packet(0xD0, bytes.fromhex("00 00 2a000000 7d7041c2 8020 01")),
+                    False,
+                )
+        renderer._wire(Packet(6, bytes.fromhex("02 07010000 8000")), False)
     return log.archive_id
 
 
@@ -35,6 +42,15 @@ def check(page: Page, base: str, identity: str, screenshot_dir: Path | None) -> 
     page.goto(base)
     expect(page.get_by_role("heading", name="Viewfinder")).to_be_visible()
     expect(page.locator("#vf-rows tr")).to_have_count(32)
+    layer = page.get_by_label("Archive layer")
+    expect(layer).to_have_value("tn4")
+    layer.select_option("trpc")
+    expect(page.locator("#vf-rows tr")).to_have_count(1)
+    layer.select_option("")
+    expect(page.get_by_role("link", name="Inspect frame 41")).to_be_visible()
+    expect(layer).to_have_value("")
+    layer.select_option("tn4")
+    expect(page.get_by_role("link", name="Inspect frame 41")).to_have_count(0)
     page.get_by_role("button", name="Older records").click()
     expect(page.locator("#vf-rows tr")).to_have_count(8)
     page.get_by_role("link", name="Inspect frame 2", exact=True).click()
@@ -101,37 +117,60 @@ def check(page: Page, base: str, identity: str, screenshot_dir: Path | None) -> 
     assert not errors, errors
 
 
+@contextmanager
+def serve(path: Path) -> Iterator[str]:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        app = create_app(None, frame_log=FrameLog(path, read_only=True))
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]})
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{sock.getsockname()[1]}"
+        finally:
+            server.should_exit = True
+            thread.join()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
     with (
         TemporaryDirectory() as temp,
-        socket.socket() as sock,
         patch.dict(os.environ, XDG_STATE_HOME=temp),
     ):
         path = Path(temp) / "example.sqlite3"
-        identity = asyncio.run(seed(path))
-        sock.bind(("127.0.0.1", 0))
-        base = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        app = create_app(None, frame_log=FrameLog(path, read_only=True))
-        server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
-        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]})
-        thread.start()
-        try:
-            with sync_playwright() as playwright:
-                browser = playwright.chromium.launch()
-                for width, height in ((1440, 900), (390, 844)):
-                    page = browser.new_page(viewport={"width": width, "height": height})
-                    check(page, base, identity, args.screenshots)
-                    page.close()
-                    print(
-                        f"{width}x{height}: history, pagination, remote pin updates, links and byte highlights passed"
-                    )
-                browser.close()
-        finally:
-            server.should_exit = True
-            thread.join()
+        stock = Path(temp) / "stock.sqlite3"
+        identity = asyncio.run(seed(path, bus=True))
+        asyncio.run(seed(stock, bus=False))
+        with (
+            serve(path) as base,
+            serve(stock) as stock_base,
+            sync_playwright() as playwright,
+        ):
+            browser = playwright.chromium.launch()
+            for width, height in ((1440, 900), (390, 844)):
+                page = browser.new_page(viewport={"width": width, "height": height})
+                check(page, base, identity, args.screenshots)
+                page.close()
+                print(
+                    f"{width}x{height}: native history, filters, pagination, pins and highlights passed"
+                )
+            page = browser.new_page()
+            page.goto(stock_base)
+            expect(page.locator("#vf-rows tr")).to_have_count(1)
+            layer = page.get_by_label("Archive layer")
+            expect(layer).to_have_value("")
+            layer.select_option("tn4")
+            expect(page.locator("#vf-status")).to_have_text(
+                "No matching historical records"
+            )
+            expect(layer).to_have_value("tn4")
+            print(
+                "Stock-only history: all layers by default and explicit empty bus filter passed"
+            )
+            browser.close()
 
 
 if __name__ == "__main__":

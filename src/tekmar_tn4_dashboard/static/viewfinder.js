@@ -50,8 +50,12 @@ export class Viewfinder {
     this.section = "history";
     this.revision = null;
     this.cursors = [null];
+    this.chooseInitialLayer = true;
     $("refresh").onclick = () => this.reset();
-    $("filters").onchange = () => this.reset();
+    $("filters").onchange = () => {
+      this.chooseInitialLayer = false;
+      this.reset();
+    };
     $("filters").onsubmit = (e) => {
       e.preventDefault();
       this.reset();
@@ -145,8 +149,23 @@ export class Viewfinder {
         if (this.cursors.at(-1) != null)
           q.set("before_id", this.cursors.at(-1));
       }
-      const page = await get(pinned ? "pins" : "history?" + q, ctrl.signal);
+      const chooseLayer = !pinned && !target && this.chooseInitialLayer;
+      if (chooseLayer) q.set("layer", "tn4");
+      let page = await get(pinned ? "pins" : "history?" + q, ctrl.signal);
       if (ctrl.signal.aborted) return;
+      if (chooseLayer) {
+        if (page.records.length) {
+          $("filters").elements.layer.value = "tn4";
+        } else {
+          // Stock-only and diagnostic archives may have no field-bus records.
+          q.delete("layer");
+          q.set("archive_id", page.archive_id);
+          q.set("through_id", page.through_id);
+          page = await get("history?" + q, ctrl.signal);
+          if (ctrl.signal.aborted) return;
+        }
+        this.chooseInitialLayer = false;
+      }
       this.archive = page.archive_id;
       this.through = page.through_id;
       this.next = page.next_before_id;

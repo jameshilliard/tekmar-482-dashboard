@@ -28,7 +28,7 @@ MessageId = Annotated[
 Layer = Annotated[
     TraceLayer,
     Field(
-        description="Capture layer. Use tn4 for field-bus observations; omit to correlate host and bus copies."
+        description="Use tn4 for per-port bus observations, trpc for host requests/replies, or omit to correlate layers. Older 485 archives can also contain host copies."
     ),
 ]
 Quality = Annotated[

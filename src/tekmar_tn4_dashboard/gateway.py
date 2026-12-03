@@ -379,7 +379,7 @@ class Gateway(FrameRenderer):
             if isinstance(event, CaptureGap):
                 self.feed.gap(event)
                 continue
-            self.normal_packet(event)
+            self._wire(event.packet, event.outbound, stamp=event.host_monotonic_ns)
 
     async def _raw_frames(self, raw: BridgeStream) -> None:
         while True:
