@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from functools import lru_cache
 
 from tekmar_tn4 import (
+    DeviceValue,
     FloorLimit,
     NativeAddress,
     NativeBlockQuery,
@@ -19,9 +20,18 @@ from tekmar_tn4 import (
     SnowmeltBlock,
     WritableBlock,
 )
-from tekmar_tn4._native_payloads.layouts import BLOCK_SELECTORS, LinkCounterBlock
+from tekmar_tn4._native_payloads import sensors
+from tekmar_tn4._native_payloads.layouts import (
+    BLOCK_SELECTORS,
+    FILTER_DATA,
+    LOCAL_SCHEDULE_OVERRIDE,
+    ONBOARD_HUMIDITY_SETUP,
+    RELAY_STATUS,
+    LinkCounterBlock,
+)
 from tekmar_tn4._native_payloads.products import (
     AVAILABILITY_FIELDS,
+    NativeProduct,
     block_selectors,
     identify_product,
 )
@@ -35,6 +45,23 @@ from .wire_layout import byte_diagram
 
 BLOCK_TITLES = {
     0: "Identification",
+    0x01: "Heating terminals and pumps",
+    0x04: "Cooling setup",
+    0x08: "Fan setup",
+    FILTER_DATA: "Filter service",
+    sensors.SETUP: "Sensor setup",
+    0x14: "Device preferences",
+    sensors.ROOM_STATS: "Room temperature statistics",
+    **{
+        slot.block: slot.name.replace("_", " ").capitalize() + " sensor"
+        for slot in sensors.SensorSlot
+    },
+    RELAY_STATUS: "Relay outputs",
+    LOCAL_SCHEDULE_OVERRIDE: "Local schedule override",
+    0x58: "Floor cooling",
+    0x97: "Heat pump availability",
+    0xA3: "Humidity setup",
+    ONBOARD_HUMIDITY_SETUP: "Onboard humidity setup",
     **{
         block.value: block.name.replace("_", " ").capitalize()
         for block in (
@@ -46,6 +73,28 @@ BLOCK_TITLES = {
             *SnowmeltBlock,
         )
     },
+}
+
+# Gateway readings are related to these blocks, not additional payload bytes.
+THERMOSTAT_SETTINGS = {
+    key.value: {"block": block.value, "control": control}
+    for key, block, control in (
+        (DeviceValue.MODE_SETTING, WritableBlock.HEATING_SETUP, "mode"),
+        (DeviceValue.HEAT_SETPOINTS, WritableBlock.HEATING_SETPOINTS, "heat"),
+        (DeviceValue.COOL_SETPOINTS, WritableBlock.COOLING_SETPOINTS, "cool"),
+        (DeviceValue.SLAB_SETPOINTS, WritableBlock.FLOOR_SETPOINTS, "floor"),
+        (DeviceValue.FAN_PERCENT, WritableBlock.VENTILATION, "fan"),
+        (
+            DeviceValue.HUMIDITY_SETPOINT_MIN,
+            WritableBlock.HUMIDITY_SETPOINTS,
+            "humidity_min",
+        ),
+        (
+            DeviceValue.HUMIDITY_SETPOINT_MAX,
+            WritableBlock.DEHUMIDITY_SETPOINTS,
+            "humidity_max",
+        ),
+    )
 }
 
 
@@ -68,17 +117,36 @@ def describe_report(message: NativeMessage) -> Row:
     }
 
 
-def report_index(feed: Feed, key: str) -> list[Row]:
-    samples = feed.block_frames.get(key, {})
+def _entry(block: int, selector: int | None) -> Row:
+    return {"block": block, "selector": selector, "title": BLOCK_TITLES.get(block)}
+
+
+def thermostat_model_blocks(model: str) -> list[Row]:
+    """Route-less preview: no read destination or assumed instance selector."""
     return [
-        {
-            "block": b,
-            "selector": s,
-            "title": BLOCK_TITLES.get(b),
-            **describe_report(samples[b, s].message),
-        }
-        for b, s in ordered(samples)
+        _entry(b, None)
+        for b in sorted(NativeProduct(model, "thermostat").candidate_blocks)
+        if b not in BLOCK_SELECTORS
     ]
+
+
+def report_index(feed: Feed, key: str) -> list[Row]:
+    peer = feed.peers[key]
+    samples = feed.block_frames.get(key, {})
+    keys = set(samples)
+    if peer["node"]:
+        path = NativePath(peer["port"], peer["subnet"], peer["node"])
+        keys.update(_plan(feed, key, path, feed.native.identity(path)))
+    unanswered = peer.get("unanswered_blocks", {})
+    rows = []
+    for k in ordered(keys):
+        row = _entry(*k)
+        if sample := samples.get(k):
+            row.update(describe_report(sample.message))
+        if block_label(k) in unanswered:
+            row["no_reply"] = True
+        rows.append(row)
+    return rows
 
 
 def _plan(
@@ -173,7 +241,9 @@ async def refresh_blocks(feed: Feed, reader: NativeReader, key: str) -> Row:
                 if not frame.message.payload[2]:
                     progress["empty"] += 1
             else:
-                progress["missing"].append(block_label((b, s)))
+                label = block_label((b, s))
+                progress["missing"].append(label)
+                feed.block_unanswered(key, label)
             done.add((b, s))
             progress["completed"] = len(done)
             if b == 0 and not batch.reports:

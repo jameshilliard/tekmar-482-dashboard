@@ -524,7 +524,11 @@ class ServerTests(unittest.TestCase):
         with patch.object(
             gw, "action", new_callable=AsyncMock, return_value={}
         ) as action:
-            block = client.get(url).json()["blocks"][0]
+            identity, block = client.get(url).json()["blocks"]
+            self.assertEqual(
+                identity, {"block": 0, "selector": None, "title": "Identification"}
+            )
+            self.assertEqual(client.get(url + "/0").status_code, 404)
             self.assertEqual(block["block"], 0x62)
             self.assertEqual(block["payload_hex"], sample.message.payload.hex())
             self.assertEqual(

@@ -10,7 +10,8 @@ import {
 } from "./endpoints.js";
 import { ClientInspector } from "./client-trace.js";
 import { wireDiagram } from "./wire.js";
-import { DeviceBlocks } from "./device-blocks.js";
+import { BlockList, DeviceBlocks } from "./device-blocks.js";
+import { ThermostatSettings } from "./thermostat-settings.js";
 import { Viewfinder } from "./viewfinder.js";
 const $ = (q, root = document) => root.querySelector(q);
 const $$ = (q, root = document) => [...root.querySelectorAll(q)];
@@ -505,13 +506,36 @@ function controlPaths(group) {
   openDetail("tekmar " + group.model + " · Network paths", [table]);
 }
 const blockPanels = new Set();
-function blockSection(peer) {
+let openThermostat = null;
+const noBlockSlots = new Map();
+function placeRouteSettings(view) {
+  const d = view.device;
+  const matches = state.peers.filter(p => p.address === d.address && p.node && p.port === d.port &&
+    (p.model === d.model || !(p.model || p.family)));
+  const slots = matches.length === 1 && matches[0].key === view.route ? view.routeSlots : noBlockSlots;
+  if (slots !== view.slots) view.place(slots);
+}
+function blockSection(peer, onRows) {
   const panel = new DeviceBlocks(peer, (source, report) =>
-    runOperation({ name: "refresh-blocks", values: { peer: source } }, report));
+    runOperation({ name: "refresh-blocks", values: { peer: source } }, report), onRows);
   blockPanels.add(panel);
   return panel.root;
 }
 function updateBlockPanels() {
+  if (openThermostat) {
+    const view = openThermostat, d = view.device;
+    if (!$("#detail").open || !view.root.isConnected) openThermostat = null;
+    else {
+      const runtime = state.device_details[d.key];
+      if (!runtime || runtime.owner !== d.owner) {
+        $("#detail").close();
+        openThermostat = null;
+      } else {
+        view.update(runtime);
+        if (view.route) placeRouteSettings(view);
+      }
+    }
+  }
   for (const p of blockPanels) {
     if (!$("#detail").open || !p.root.isConnected) blockPanels.delete(p);
     else p.update(state.peers.find((peer) => peer.key === p.key), state.status, state.block_refresh, connected);
@@ -545,7 +569,31 @@ function deviceSections(groups) {
   return root;
 }
 function configurationViews(d, native) {
-  const blocks = native.map(blockSection);
+  if (d.family === "thermostat") {
+    const config = el("div", null, "thermostat-config");
+    const view = new ThermostatSettings(d, catalog.thermostat_settings, settingForm);
+    openThermostat = view;
+    if (native.length === 1) {
+      view.route = native[0].key;
+      view.routeSlots = new Map();
+      config.append(blockSection(native[0], slots => {
+        view.routeSlots = slots;
+        placeRouteSettings(view);
+      }));
+    } else if (native.length) {
+      config.append(...native.map(peer => blockSection(peer)));
+    } else {
+      config.append(el("p", "No native route observed for this thermostat.", "meta"));
+      if (d.model_blocks?.length) {
+        const list = new BlockList(slots => view.place(slots));
+        list.show(d.model_blocks);
+        config.append(el("h3", "Native blocks · model candidates"), list.root);
+      }
+    }
+    config.append(view.root);
+    return [["Configuration", [config]]];
+  }
+  const blocks = native.map(peer => blockSection(peer));
   const editor = d.controls.length ? [settingForm(d)] : [];
   const gateway = el("section", null, "gateway-settings");
   const settings = d.settings || {};
@@ -566,24 +614,7 @@ function configurationViews(d, native) {
     if (Object.keys(values || {}).length)
       gateway.append(el("h3", label), facts(values));
   }
-  if (d.family !== "thermostat") {
-    return [
-      ["Blocks", blocks],
-      ["Gateway settings", [...editor, gateway]],
-    ];
-  }
-
-  const config = el("div", null, "thermostat-config");
-  config.append(...editor);
-  if (blocks.length) {
-    const sources = el("div", null, "thermostat-blocks");
-    sources.append(...blocks);
-    config.append(sources);
-  } else {
-    config.append(el("p", "No native route observed for this thermostat.", "meta"));
-  }
-  config.append(gateway);
-  return [["Configuration", [config]]];
+  return [["Blocks", blocks], ["Gateway settings", [...editor, gateway]]];
 }
 async function deviceDetails(address) {
   try {
@@ -624,7 +655,7 @@ async function deviceDetails(address) {
     showResult(err.message);
   }
 }
-function settingForm(d) {
+function settingForm(d, fixed) {
   const form = el("form", null, "work-form"),
     fields = el("div", null, "formrow");
   const label = (text, input) => {
@@ -638,7 +669,7 @@ function settingForm(d) {
     display = el("output");
   choose(
     setting,
-    d.controls.map((k) => [k, tidy(k)]),
+    (fixed ? [fixed] : d.controls).map((k) => [k, tidy(k)]),
   );
   choose(
     mode,
@@ -729,7 +760,8 @@ function settingForm(d) {
   }
   setting.onchange = slot.onchange = reset;
   mode.onchange = update;
-  fields.append(label("Setting", setting), sl, vl, ml);
+  if (!fixed) fields.append(label("Setting", setting));
+  fields.append(sl, vl, ml);
   form.append(fields, apply);
   reset();
   form.onsubmit = (e) => {

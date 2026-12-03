@@ -18,7 +18,7 @@ from tekmar_tn4_dashboard.device_blocks import (
     refresh_blocks,
     report_index,
 )
-from tekmar_tn4_dashboard.feed import Feed
+from tekmar_tn4_dashboard.feed import Feed, Row
 
 
 def frame(payload: str, tick: int = 1) -> NativeFrame:
@@ -95,6 +95,47 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(payload["children"][-1]["label"], label)
                 self.assertEqual(payload.get("notes", {}), notes)
 
+    def test_only_model_candidates_and_observed_instances_are_listed(self) -> None:
+        self.feed.reset_sources()
+        # Timer 033 has four separate weekly schedule instances.
+        identity = frame("00003f " + (101103).to_bytes(3, "little").hex() + " 950400")
+        self.feed.observe(identity, identity.decoded)
+        report = frame("380007 022f30")
+        self.feed.observe(report, report.decoded)
+        rows = report_index(self.feed, self.key)
+        self.assertNotIn(5, [row["block"] for row in rows])
+        schedules = [row for row in rows if row["block"] == 0x38]
+        self.assertEqual([row["selector"] for row in schedules], [0, 1, 2, 3])
+        self.assertEqual(
+            ["layout" in row for row in schedules], [False, False, True, False]
+        )
+        self.assertNotIn("payload_hex", schedules[0])
+
+    def test_unanswered_candidate_is_not_an_empty_report(self) -> None:
+        self.feed.reset_sources()
+        identity = frame("00003f a08f01 9e0400")
+        self.feed.observe(identity, identity.decoded)
+
+        def heat_row() -> Row:
+            return next(r for r in report_index(self.feed, self.key) if r["block"] == 5)
+
+        self.assertNotIn("payload_hex", heat_row())
+        self.feed.block_unanswered(self.key, "0x05")
+        self.assertEqual(heat_row()["no_reply"], True)
+        self.assertNotIn("layout", heat_row())
+        sample = frame("050000", 2)
+        self.feed.observe(sample, sample.decoded)
+        self.assertEqual(heat_row()["payload_hex"], "050000")
+        self.assertNotIn("no_reply", heat_row())
+        self.feed.block_unanswered(self.key, "0x05")
+        before = self.feed.peers[self.key]["block_version"]
+        self.feed.remember_block(self.key, sample, sample.decoded)
+        self.assertTrue(heat_row()["no_reply"])
+        latest = frame("050000", 3)
+        self.feed.observe(latest, latest.decoded)
+        self.assertGreater(self.feed.peers[self.key]["block_version"], before)
+        self.assertNotIn("no_reply", heat_row())
+
     async def test_progress_and_unanswered_read_preserve_previous_sample(self) -> None:
         for sample in (frame("03000101"), frame("a8000101")):
             self.feed.observe(sample, sample.decoded)
@@ -133,6 +174,10 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(peer["count"], before)
         self.assertEqual(peer["blocks"]["0x03"]["support_mask"], "0x01")
         self.assertEqual(peer["blocks"]["0xa8"]["support_mask"], "0x00")
+        self.feed.block_refresh = None
+        old = next(r for r in report_index(self.feed, self.key) if r["block"] == 3)
+        self.assertTrue(old["no_reply"])
+        self.assertEqual(old["payload_hex"], "03000101")
 
     async def test_delivery_failure_stops_further_reads(self) -> None:
         reading = frame("a8000101")

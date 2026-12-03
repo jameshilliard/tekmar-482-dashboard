@@ -111,10 +111,19 @@ Extended Raw labels the gateway's own on-bus echo as TX. It is not a
 device reply and cannot create a peer or update its settings.
 Click an endpoint or use **End device** to filter by a source or explicit
 destination. A bus-wide broadcast is not attributed to individual devices.
-Open a thermostat icon for **Configuration**, which shows native blocks alongside
-gateway settings and controls. Other inventory devices keep separate views.
-Each reported block and indexed instance shows the decoded fields under their
-payload bytes. Unmapped bytes are amber; the trace inspector shows the full frame.
+Open a thermostat icon for **Configuration**. Mode, heat, cool, floor, fan and
+humidity settings appear in their corresponding native block rows. **Gateway**
+labels the gateway reading, not a decoded byte. Use the sliders icon to adjust a
+supported setting. Live readings such as room temperature and demand stay
+separate, as do settings without an unambiguous matching block.
+
+Gray rows are model-specific read candidates, not confirmed features. **Not yet
+queried** means no report or completed dashboard read on this connection;
+**No reply** means a dashboard read completed without a report. A thermostat
+with no observed route can show model candidates, but cannot refresh them.
+Each actual report, including an empty one, shows the received payload. Indexed
+instances stay separate. Unmapped bytes are amber; the trace inspector shows
+the full frame.
 
 Opening the dialog is passive. On a custom gateway in Normal mode, **Refresh
 blocks** immediately reads the route's identity, model candidates and previously

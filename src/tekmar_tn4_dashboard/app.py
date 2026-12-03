@@ -40,7 +40,12 @@ from tekmar_tn4 import (
 from tekmar_tn4.trpc import method_spec
 
 from .compat import Compatibility
-from .device_blocks import describe_report, report_index
+from .device_blocks import (
+    THERMOSTAT_SETTINGS,
+    describe_report,
+    report_index,
+    thermostat_model_blocks,
+)
 from .feed import Feed
 from .frame_log import FrameLog
 from .frame_pins import FramePins
@@ -205,19 +210,23 @@ def create_app(
         row = feed.inventory.get(address)
         if row is None:
             raise HTTPException(404, "Device not in the current inventory")
+        sources = [
+            p
+            for p in feed.peers.values()
+            if p.get("address") == address
+            and "node" in p
+            and p.get("port") == row.get("port")
+            and (
+                p.get("model") == row.get("model")
+                or not (p.get("model") or p.get("family"))
+            )
+        ]
         return {
             **row,
-            "native_sources": [
-                p
-                for p in feed.peers.values()
-                if p.get("address") == address
-                and "node" in p
-                and p.get("port") == row.get("port")
-                and (
-                    p.get("model") == row.get("model")
-                    or not (p.get("model") or p.get("family"))
-                )
-            ],
+            "native_sources": sources,
+            "model_blocks": thermostat_model_blocks(row["model"])
+            if not sources and row.get("family") == "thermostat" and row.get("model")
+            else [],
         }
 
     @app.get("/api/peers/{key}/blocks")
@@ -255,6 +264,7 @@ def create_app(
             "locked": token is not None,
             "modes": [m.name for m in DeviceMode],
             "setbacks": {s.name: int(s) for s in ThaSetback},
+            "thermostat_settings": THERMOSTAT_SETTINGS,
             "native_methods": dict(NATIVE_MESSAGE_NAMES),
             "blocks": [
                 {"id": b.value, "name": b.name, "fields": [f.label for f in b.fields]}

@@ -4,7 +4,7 @@ const title = (key) =>
   String(key)
     .replaceAll("_", " ")
     .replace(/^./, (c) => c.toUpperCase());
-function scalar(value) {
+export function scalar(value) {
   if (value == null) return "Not reported";
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value !== "object") return String(value).replaceAll("_", " ");

@@ -240,6 +240,21 @@ class Feed:
             )
         return key
 
+    def _blocks_changed(self, peer: Row) -> None:
+        self.block_version += 1
+        peer["block_version"] = self.block_version
+        self.wake()
+
+    def block_unanswered(self, key: str, label: str) -> None:
+        """Remember completed, unanswered dashboard reads for this route only."""
+        peer = self.peers[key]
+        misses = peer.setdefault("unanswered_blocks", {})
+        if label not in misses:
+            if len(misses) >= MAX_BLOCK_SAMPLES:
+                del misses[next(iter(misses))]
+            misses[label] = True
+            self._blocks_changed(peer)
+
     def remember_block(self, key: str, frame: NativeFrame, decoded: Values) -> None:
         """Keep one actual report per block/instance without synthesizing trace events."""
         payload = frame.message.payload
@@ -256,13 +271,17 @@ class Feed:
         slot = (block, selector)
         samples = self.block_frames.setdefault(key, {})
         previous = samples.get(slot)
+        # Trace and the addressed response can carry the same observation.
         if previous:
-            # Trace and the addressed response can carry the same observation.
-            if (frame.timestamp_ms - previous.timestamp_ms) & 0x80000000:
+            delta = (frame.timestamp_ms - previous.timestamp_ms) & 0xFFFFFFFF
+            if delta & 0x80000000 or (not delta and previous.body == frame.body):
                 return
-            if previous.body == frame.body:
-                samples[slot] = frame
-                return
+        answered = peer.get("unanswered_blocks", {}).pop(block_label(slot), False)
+        if previous and previous.body == frame.body:
+            samples[slot] = frame
+            if answered:
+                self._blocks_changed(peer)
+            return
         fields = peer.setdefault("blocks", {})
         if slot not in samples and len(samples) >= MAX_BLOCK_SAMPLES:
             oldest = next(iter(samples))
@@ -270,9 +289,7 @@ class Feed:
             fields.pop(block_label(oldest), None)
         samples[slot] = frame
         fields[block_label(slot)] = decoded
-        self.block_version += 1
-        peer["block_version"] = self.block_version
-        self.wake()
+        self._blocks_changed(peer)
 
     def stock_report(self, packet: TrpcPacket) -> str | None:
         addr = packet.get("address")
@@ -338,6 +355,7 @@ class Feed:
                         "owner",
                         "controls",
                         "settings",
+                        "raw_settings",
                         "fan_step",
                         "setback_events",
                     )

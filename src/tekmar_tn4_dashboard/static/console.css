@@ -174,16 +174,21 @@
 #detail .device-intro:has(.device-identity) { display: flex; align-items: center; gap: 12px; }
 .device-identity .mono { font-size: .8rem; color: var(--muted); }
 #detail:has(.device-sections):has(.block-inspector) { max-width: min(74rem, 96vw); }
-#detail:has(.thermostat-config):has(.block-inspector) { max-width: min(85rem, 96vw); }
-.thermostat-config > .work-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; padding: 8px 0; }
-.thermostat-config > .work-form > .formrow { display: contents; }
-.thermostat-config > .work-form button { margin-top: 0; }
-.thermostat-config .gateway-settings > h3:first-child { margin: 8px 0; }
-@media (min-width: 60rem) {
-  .thermostat-config:has(> .thermostat-blocks) { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 0 16px; align-items: start; }
-  .thermostat-config > .work-form { grid-column: 1 / -1; }
-  .thermostat-blocks + .gateway-settings { padding-inline-start: 16px; border-inline-start: 1px solid var(--line); }
-}
+#detail:has(.thermostat-config) { max-width: min(74rem, 96vw); }
+.gateway-attributes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 0 16px; }
+.block-setting { display: flex; flex-wrap: wrap; gap: 3px 10px; align-items: baseline; padding: 3px 6px; border-inline-start: 2px solid #64857a; background: #f0f6f3; color: #233e34; font: .8rem/1.4 system-ui, sans-serif; }
+.block-setting .setting-source { color: #49615a; font-size: .72rem; }
+.block-setting .setting-values { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0; }
+.block-setting .setting-values > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
+.block-setting .setting-values :is(dt, dd) { margin: 0; padding: 0; }
+.setting-values dt, .setting-raw { color: #51615b; }
+.setting-raw { margin-inline-start: 4px; }
+.block-setting .adjust-setting { align-self: center; margin-inline-start: auto; padding: 3px 6px; line-height: 1; }
+.adjust-setting img { width: 16px; height: 16px; }
+.block-setting .work-form { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; padding: 4px 0; border: 0; }
+.block-setting .formrow { display: contents; }
+.block-setting .work-form button { margin-top: 0; }
+.unassigned-settings { display: grid; gap: 2px; }
 .device-switch { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin-top: 10px; }
 .device-switch button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 6px 10px; background: transparent; }
 .device-switch button[aria-pressed="true"] { color: var(--green); border-color: currentColor; font-weight: 650; }
@@ -198,12 +203,17 @@
 .block-error { color: #9c3327; }
 .block-list { min-width: 0; margin-top: 6px; }
 .block-entry { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 8px; align-items: start; border-top: 1px solid var(--line); padding: 5px 0; }
+.block-body { display: grid; min-width: 0; gap: 3px; }
+.block-entry:not([data-state="reported"]) { background: #f3f5f4; }
+.block-entry:not([data-state="reported"]) :is(.block-label, .block-payload) { color: #58625f; }
+.block-entry:not([data-state="reported"]) .block-payload { font: .78rem/1.5 system-ui, sans-serif; }
+.block-entry[data-state="no-reply"] .block-payload { color: #75521c; }
 .block-label { display: grid; align-content: start; line-height: 1.25; overflow-wrap: anywhere; }
 .block-label h4 { margin: 0; font: 650 .83rem/1.4 var(--mono); }
 .block-title { font-size: .8rem; }
 .block-grade, .read-outcome { font-size: .73rem; color: #795400; }
 .block-grade.error { color: #a32925; }
-.read-outcome:empty { display: none; }
+.read-outcome:empty, .block-grade:empty { display: none; }
 .block-entry .frame-diagram, .block-entry .wire-group { display: block; margin: 0; border: 0; background: transparent; padding: 0; }
 .block-entry .wire-legend { display: none; }
 .block-entry .wire-fields { gap: 3px; }

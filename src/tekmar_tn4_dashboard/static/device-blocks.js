@@ -9,26 +9,64 @@ const make = (tag, cls, text) => {
 const label = ({block, selector}) => "0x" + block.toString(16).padStart(2, "0").toUpperCase() +
   (selector == null ? "" : " / " + selector);
 
-function drawReport(section, id, block) {
-  const head = make("div", "block-label");
-  head.append(make("h4", "", id));
-  if (block.title) head.append(make("span", "block-title", block.title));
-  if (block.quality !== "good") {
-    const status = make("small", "block-grade " + block.quality,
-      block.quality === "error" ? block.reason : "Partial decode");
-    status.title = block.reason;
-    head.append(status);
+export class BlockList {
+  constructor(onRows) {
+    this.root = make("div", "block-list");
+    this.rows = new Map();
+    this.onRows = onRows;
   }
-  head.append(make("small", "read-outcome"));
-  const view = wireDiagram({
-    wire_hex: block.payload_hex, wire_format: "Block " + id + " payload", layout: block.layout,
-  });
-  section.replaceChildren(head, view);
-  section.dataset.payloadHex = block.payload_hex;
+
+  show(blocks) {
+    const current = new Map(), slots = new Map();
+    let next = this.root.firstElementChild;
+    for (const block of blocks) {
+      const id = label(block), reported = block.payload_hex != null;
+      let row = this.rows.get(id);
+      if (!row) {
+        row = make("section", "block-entry");
+        row.setAttribute("aria-label", "Block " + id);
+        const head = make("div", "block-label"), body = make("div", "block-body");
+        head.append(make("h4", "", id));
+        if (block.title) head.append(make("span", "block-title", block.title));
+        head.append(make("small", "block-grade"), make("small", "read-outcome"));
+        body.append(make("div", "block-payload"));
+        row.append(head, body);
+      }
+      const body = row.lastElementChild;
+      if (reported && row.dataset.payloadHex !== block.payload_hex) {
+        body.firstElementChild.removeAttribute("title");
+        body.firstElementChild.replaceChildren(wireDiagram({
+          wire_hex: block.payload_hex, wire_format: "Block " + id + " payload", layout: block.layout,
+        }));
+        row.dataset.payloadHex = block.payload_hex;
+        const grade = row.querySelector(".block-grade");
+        grade.className = "block-grade " + block.quality;
+        grade.textContent = block.quality === "error" ? block.reason : block.quality === "partial" ? "Partial decode" : "";
+        grade.title = block.reason || "";
+      } else if (!reported) {
+        delete row.dataset.payloadHex;
+        row.querySelector(".block-grade").textContent = "";
+        const payload = body.firstElementChild;
+        const text = block.no_reply ? "No reply" : "Not yet queried";
+        if (payload.textContent !== text) payload.textContent = text;
+        payload.title = block.no_reply ? "The last dashboard read received no report." :
+          "Model read candidate; no report or completed dashboard read on this connection.";
+      }
+      row.dataset.state = reported ? "reported" : block.no_reply ? "no-reply" : "unqueried";
+      row.querySelector(".read-outcome").textContent = reported && block.no_reply ? "No reply · last report" : "";
+      current.set(id, row);
+      if (block.selector == null) slots.set(block.block, body);
+      if (row !== next) this.root.insertBefore(row, next);
+      next = row.nextElementSibling;
+    }
+    for (const [id, row] of this.rows) if (!current.has(id)) row.remove();
+    this.rows = current;
+    this.onRows?.(slots);
+  }
 }
 
 export class DeviceBlocks {
-  constructor(peer, refresh) {
+  constructor(peer, refresh, onRows) {
     this.key = peer.key;
     this.url = "/api/peers/" + encodeURIComponent(peer.key) + "/blocks";
     this.root = make("section", "block-inspector");
@@ -58,9 +96,8 @@ export class DeviceBlocks {
     this.problem = make("div", "block-error");
     this.problem.setAttribute("role", "alert");
     this.empty = make("p", "meta", "Loading block reports…");
-    this.list = make("div", "block-list");
-    this.root.append(head, this.bar, this.status, this.problem, this.empty, this.list);
-    this.rows = new Map();
+    this.list = new BlockList(onRows);
+    this.root.append(head, this.bar, this.status, this.problem, this.empty, this.list.root);
     this.generation = 0;
   }
 
@@ -74,8 +111,7 @@ export class DeviceBlocks {
     if (!peer) {
       if (this.version !== undefined) this.generation++;
       this.version = undefined;
-      this.rows.clear();
-      this.list.replaceChildren();
+      if (this.list.rows.size) this.list.show([]);
       this.count.textContent = this.key;
       this.empty.hidden = false;
       this.empty.textContent = "Route no longer observed on this connection.";
@@ -90,7 +126,6 @@ export class DeviceBlocks {
     if (this.progressSignature === signature) return;
     this.progressSignature = signature;
     this.bar.hidden = !job;
-    this.missing = new Set((job?.missing || []).map((s) => s.toUpperCase()));
     if (!job) this.status.textContent = "";
     else {
       this.bar.max = job.total;
@@ -101,33 +136,6 @@ export class DeviceBlocks {
         job.empty ? job.empty + " empty" : "", job.missing.length ? "No reply: " + job.missing.join(", ") : "",
         job.error || ""].filter(Boolean).join(" · ");
     }
-    for (const [id, row] of this.rows) this.mark(row, id);
-  }
-
-  mark(row, id) {
-    row.querySelector(".read-outcome").textContent =
-      this.missing.has(id.toUpperCase()) ? "No reply · last report" : "";
-  }
-
-  show(blocks) {
-    this.count.textContent = this.key + " · " + blocks.length + " reported";
-    this.empty.hidden = blocks.length !== 0;
-    this.empty.textContent = "No block reports received.";
-    const current = new Map();
-    let next = this.list.firstElementChild;
-    for (const block of blocks) {
-      const id = label(block), row = this.rows.get(id) || make("section", "block-entry");
-      if (row.dataset.payloadHex !== block.payload_hex) {
-        row.setAttribute("aria-label", "Block " + id);
-        drawReport(row, id, block);
-        this.mark(row, id);
-      }
-      current.set(id, row);
-      if (row !== next) this.list.insertBefore(row, next);
-      next = row.nextElementSibling;
-    }
-    for (const [id, row] of this.rows) if (!current.has(id)) row.remove();
-    this.rows = current;
   }
 
   async load() {
@@ -138,7 +146,14 @@ export class DeviceBlocks {
       const response = await fetch(this.url);
       if (!response.ok) throw Error("Block reports unavailable.");
       const {blocks} = await response.json();
-      if (generation === this.generation && this.root.isConnected) this.show(blocks);
+      if (generation === this.generation && this.root.isConnected) {
+        const reported = blocks.filter(b => b.payload_hex != null).length;
+        this.count.textContent = [this.key, reported + " reported",
+          reported < blocks.length ? (blocks.length - reported) + " without reports" : ""].filter(Boolean).join(" · ");
+        this.empty.hidden = blocks.length !== 0;
+        this.empty.textContent = "No block reports received.";
+        this.list.show(blocks);
+      }
     } catch (err) {
       if (generation === this.generation) {
         this.empty.hidden = false;

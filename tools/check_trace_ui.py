@@ -295,7 +295,7 @@ def check(page: Page, url: str, screenshots: Path | None) -> None:
     expect(
         modal.get_by_role("button", name="Configuration", exact=True)
     ).to_have_attribute("aria-pressed", "true")
-    modal.get_by_role("heading", name="Gateway settings", exact=True).wait_for()
+    modal.locator(".block-entry .block-setting").first.wait_for()
     modal.get_by_role("heading", name="Metadata", exact=True).wait_for()
     table = modal.locator(".parameters:visible").first
     aligned = table.locator("th[scope=row] + td").evaluate_all(

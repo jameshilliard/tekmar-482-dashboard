@@ -22,10 +22,13 @@ from tekmar_tn4 import (
     TxStatus,
 )
 
+from tekmar_tn4_dashboard.feed import Feed
 from tekmar_tn4_dashboard.gateway import Gateway
 
 
 async def read(
+    feed: Feed,
+    address: int,
     identity: NativeFrame,
     calls: list[tuple[int, int | None]],
     release: threading.Event,
@@ -36,7 +39,19 @@ async def read(
     calls.append((query.block_id, query.selector))
     if query.block_id:
         await asyncio.to_thread(release.wait, 12)
-    answers = () if query.block_id else (identity,)
+    answers = ()
+    if query.block_id == 0:
+        answers = (identity,)
+    elif query.block_id == 4:
+        msg = NativeMessage(0x2E7, query.target, bytes.fromhex("040000"))
+        answers = (NativeFrame(port, 2, msg.to_bytes()),)
+        row = feed.inventory[address]
+        row["settings"] = {
+            **row["settings"],
+            "heat_setpoints": {"current": {"celsius": 21, "fahrenheit": 69.8}},
+        }
+        row["updated_seq"] = feed.seq + 1
+        feed.publish("system", "info", "Fixture reading")
     return NativeBlockBatch(port, query, TxResult(port, TxStatus.ACK), answers)
 
 
@@ -56,13 +71,13 @@ def main() -> None:
             path = NativeAddress(0x13, 3)
             address = path.tha_address(1)
             assert address is not None
-            # An unfamiliar product; refresh only the observed blocks and selectors.
+            # Known 530 with catalog candidates, extra observations and indexed reports.
             reports = [
                 NativeFrame(
                     1, 1, NativeMessage(0x2E7, path, bytes.fromhex(data)).to_bytes()
                 )
                 for data in (
-                    "000007 563412",
+                    "00003f a08f01 9e0400",
                     "050003 2f25",
                     "100001 2f",
                     "380007 022f30",
@@ -82,6 +97,7 @@ def main() -> None:
                 "settings": {
                     "mode_setting": {"name": "heat"},
                     "heat_setpoints": {"current": {"celsius": 20, "fahrenheit": 68}},
+                    "active_demand": {"name": "idle", "raw": 0},
                 },
                 "controls": ["heat", "mode"],
                 "owner": "sample-owner",
@@ -99,6 +115,22 @@ def main() -> None:
                 "address": gateway_only,
                 "controls": [],
                 "owner": "second-owner",
+            }
+            for subnet in (0x13, 0x23):
+                alias = NativeAddress(subnet, 6)
+                sample = NativeFrame(
+                    1,
+                    1,
+                    NativeMessage(0x2E7, alias, reports[0].message.payload).to_bytes(),
+                )
+                feed.observe(sample, sample.decoded)
+            ambiguous = alias.tha_address(1)
+            assert ambiguous is not None
+            feed.inventory[ambiguous] = {
+                **feed.inventory[address],
+                "key": f"tha:{ambiguous}",
+                "address": ambiguous,
+                "owner": "ambiguous-owner",
             }
             other = NativeAddress(path.subnet, path.node + 1)
             other_address = other.tha_address(1)
@@ -133,7 +165,7 @@ def main() -> None:
                 serve(Path(temp) / f"{width}.sqlite3", gateway) as url,
             ):
                 manager.return_value.read_block_group.side_effect = partial(
-                    read, reports[0], calls, release
+                    read, feed, address, reports[0], calls, release
                 )
                 page = browser.new_page(viewport={"width": width, "height": height})
                 errors = []
@@ -155,54 +187,47 @@ def main() -> None:
                         ["Configuration", "Traffic"]
                     )
                     config = modal.locator(".thermostat-config")
-                    settings = config.get_by_role("region", name="Gateway settings")
-                    expect(
-                        settings.get_by_text("68.0 °F / 20.0 °C", exact=True)
-                    ).to_be_visible()
-                    expect(settings.get_by_role("heading")).to_have_text(
-                        [
-                            "Gateway settings",
-                            "Capabilities",
-                            "Metadata",
-                            "Raw gateway values",
-                        ]
-                    )
+                    settings = config.locator(".thermostat-gateway")
                     rows = config.locator(".block-entry")
-                    expect(rows.locator("h4")).to_have_text(
+                    reported = config.locator('.block-entry[data-state="reported"]')
+                    expect(reported.locator("h4")).to_have_text(
                         ["0x00", "0x05", "0x10", "0x38 / 2", "0x38 / 4", "0x52", "0x62"]
                     )
-                    for row, report in zip(rows.all(), reports, strict=True):
+                    for row, report in zip(reported.all(), reports, strict=True):
                         expect(row.locator(".wire-byte code")).to_have_text(
                             report.message.payload.hex(" ").upper().split()
                         )
                     expect(
-                        rows.nth(1)
+                        reported.nth(1)
                         .locator(".wire-field")
                         .filter(has_text="74.3 °F")
                         .locator("code")
                     ).to_have_text("2F")
-                    expect(rows.nth(2).locator(".derived-fields")).to_contain_text(
+                    expect(reported.nth(2).locator(".derived-fields")).to_contain_text(
                         "event: wake"
                     )
-                    expect(rows.nth(5)).to_contain_text("Supported slots: none")
-                    blocks_box = config.locator(".thermostat-blocks").bounding_box()
-                    settings_box = settings.bounding_box()
-                    assert blocks_box and settings_box
-                    if width >= 960:
-                        assert (
-                            blocks_box["x"] + blocks_box["width"]
-                            <= settings_box["x"] + 1
-                        )
-                    else:
-                        assert (
-                            blocks_box["y"] + blocks_box["height"]
-                            <= settings_box["y"] + 1
-                        )
-                        heading = settings.get_by_role(
-                            "heading", name="Gateway settings"
-                        )
-                        heading.scroll_into_view_if_needed()
-                        expect(heading).to_be_in_viewport()
+                    expect(reported.nth(5)).to_contain_text("Supported slots: none")
+                    heat = config.get_by_role("region", name="Block 0x05", exact=True)
+                    mode = config.get_by_role("region", name="Block 0x03", exact=True)
+                    cooling = config.get_by_role(
+                        "region", name="Block 0x04", exact=True
+                    )
+                    expect(heat.locator(".block-setting")).to_contain_text(
+                        "68.0 °F / 20.0 °C"
+                    )
+                    expect(heat.locator(".block-setting")).not_to_contain_text("74.3")
+                    expect(mode.locator(".block-setting")).to_contain_text("Heat")
+                    expect(mode.locator(".block-payload")).to_have_text(
+                        "Not yet queried"
+                    )
+                    expect(mode.locator(".wire-byte")).to_have_count(0)
+                    expect(config.locator(".block-setting")).to_have_count(2)
+                    expect(settings.locator(".block-setting")).to_have_count(0)
+                    expect(settings).to_contain_text("Active demand")
+                    expect(settings).not_to_contain_text("Mode setting")
+                    expect(config.locator(".block-heading")).to_contain_text(
+                        "7 reported"
+                    )
                     entry = rows.last
                     expect(
                         entry.locator('.wire-field[data-coverage="unknown"]')
@@ -210,7 +235,7 @@ def main() -> None:
                     expect(entry).to_contain_text("Partial decode")
                     expect(
                         rows.locator(
-                            ".boundary,.length,.checksum,[data-part=header],details,button"
+                            ".boundary,.length,.checksum,[data-part=header],details"
                         )
                     ).to_have_count(0)
                     entry.scroll_into_view_if_needed()
@@ -219,8 +244,9 @@ def main() -> None:
                         "els => els.every(e => e.scrollWidth <= e.clientWidth + 1)"
                     )
                     assert len(loads) == 1 and not calls
-                    config.get_by_role("button", name="Increase").click()
-                    expect(config.locator("output")).to_have_text("20.5 °C")
+                    heat.get_by_role("button", name="Adjust heat setpoints").click()
+                    heat.get_by_role("button", name="Increase").click()
+                    expect(heat.locator("output")).to_have_text("20.5 °C")
                     modal.get_by_role("button", name="Traffic", exact=True).click()
                     expect(config).to_be_hidden()
                     modal.get_by_role(
@@ -233,19 +259,40 @@ def main() -> None:
                     expect(modal.get_by_role("progressbar")).to_have_attribute(
                         "value", "1"
                     )
-                    expect(modal.locator(".block-status")).to_contain_text("1 / 7")
+                    expect(modal.locator(".block-status")).to_contain_text("1 / 19")
                     if args.screenshots:
                         page.screenshot(path=args.screenshots / f"device-{width}.png")
                     assert modal.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
                     release.set()
                     expect(modal.locator(".block-status")).to_contain_text("Finished")
                     expect(entry).to_contain_text("No reply")
+                    expect(mode.locator(".block-payload")).to_have_text("No reply")
+                    expect(cooling).to_have_attribute("data-state", "reported")
+                    assert (
+                        cooling.locator(".block-payload").get_attribute("title") is None
+                    )
+                    expect(cooling).to_contain_text("Supported slots: none")
+                    expect(heat.locator(".block-setting")).to_contain_text(
+                        "69.8 °F / 21.0 °C"
+                    )
                     expect(refresh).to_be_enabled()
                     expect(config.locator("output")).to_have_text("20.5 °C")
                     assert calls == [
                         (0, None),
+                        (1, None),
+                        (3, None),
+                        (4, None),
                         (5, None),
+                        (6, None),
+                        (8, None),
+                        (9, None),
+                        (14, None),
+                        (15, None),
                         (16, None),
+                        (20, None),
+                        (21, None),
+                        (27, None),
+                        (55, None),
                         (56, 2),
                         (56, 4),
                         (82, None),
@@ -266,12 +313,33 @@ def main() -> None:
                         ["Configuration"]
                     )
                     expect(
-                        modal.get_by_role("heading", name="Gateway settings")
+                        modal.get_by_role(
+                            "heading", name="Native blocks · model candidates"
+                        )
                     ).to_be_visible()
+                    expect(modal.locator(".block-entry .wire-byte")).to_have_count(0)
+                    expect(
+                        modal.get_by_role("region", name="Block 0x05", exact=True)
+                    ).to_contain_text("68.0 °F")
                     expect(modal).to_contain_text("No native route observed")
                     expect(
                         modal.get_by_role("button", name="Refresh blocks")
                     ).to_have_count(0)
+                    modal.get_by_role("button", name="Close details").click()
+
+                    page.locator(
+                        f'[data-device="tha:{ambiguous}"] button'
+                    ).first.click()
+                    expect(modal.locator(".block-inspector")).to_have_count(2)
+                    expect(
+                        modal.locator(".block-list .block-entry").first
+                    ).to_be_visible()
+                    expect(modal.locator(".block-entry .block-setting")).to_have_count(
+                        0
+                    )
+                    expect(
+                        modal.locator(".unassigned-settings .block-setting")
+                    ).to_have_count(2)
                     modal.get_by_role("button", name="Close details").click()
 
                     page.locator(
@@ -302,7 +370,7 @@ def main() -> None:
                     inventory.assert_awaited_once()
                     assert not errors, errors
                     print(
-                        f"{width}x{height}: combined thermostat configuration, block refresh, write review and device fallbacks passed"
+                        f"{width}x{height}: inline settings, candidate rows, live updates, write review and route fallbacks passed"
                     )
                 finally:
                     release.set()
