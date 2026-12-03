@@ -67,9 +67,8 @@ def create_app(
     *,
     mcp_enabled: bool = True,
     mcp_token: str | None = None,
-    mcp_hosts: tuple[str, ...] = (),
 ) -> FastAPI:
-    local_names = {socket.gethostname(), socket.getfqdn(), "localhost", *mcp_hosts}
+    local_names = {socket.gethostname(), socket.getfqdn(), "localhost"}
     mcp = diagnostics_server(gateway.feed) if mcp_enabled else None
     mcp_http = (
         mcp.streamable_http_app(
@@ -77,7 +76,7 @@ def create_app(
             stateless_http=True,
             json_response=True,
             max_request_body_size=MCP_BODY_LIMIT,
-            # McpAccess checks the actual destination address even on a wildcard bind.
+            # Allow LAN and VPN aliases. McpAccess separately checks browser origins.
             transport_security=TransportSecuritySettings(
                 enable_dns_rebinding_protection=False
             ),
@@ -113,7 +112,7 @@ def create_app(
         app.router.routes.append(
             Route(
                 MCP_PATH,
-                McpAccess(mcp_http, local_names, mcp_token),
+                McpAccess(mcp_http, mcp_token),
                 methods=["GET", "POST", "DELETE"],
             )
         )

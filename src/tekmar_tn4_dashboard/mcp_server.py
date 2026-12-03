@@ -310,33 +310,28 @@ def _authority(value: str) -> tuple[str, int | None] | None:
 
 
 class McpAccess:
-    """Limit MCP to the accepted socket address or local names and same-origin HTTP."""
+    """Check optional credentials and browser origins, and bound concurrent requests."""
 
-    def __init__(self, app: ASGIApp, local_names: set[str], token: str | None) -> None:
+    def __init__(self, app: ASGIApp, token: str | None) -> None:
         self.app = app
-        self.local_names = {name.lower() for name in local_names}
         self.token = f"Bearer {token}".encode() if token is not None else None
         self.active = 0
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         headers = Headers(scope=scope)
-        hosts = headers.getlist("host")
-        host = _authority(hosts[0]) if len(hosts) == 1 else None
-        server = scope.get("server")
         origins = headers.getlist("origin")
-        scheme = scope.get("scheme", "http")
-        if origins and (
-            len(origins) != 1
-            or host is None
-            or not self._origin_matches(origins[0], scheme, host)
-        ):
-            await PlainTextResponse("Invalid MCP Origin", 403)(scope, receive, send)
-            return
-        if host is None or (
-            host[0] not in self.local_names and (not server or host[0] != server[0])
-        ):
-            await PlainTextResponse("Unrecognized MCP Host", 421)(scope, receive, send)
-            return
+        if origins:
+            hosts = headers.getlist("host")
+            host = _authority(hosts[0]) if len(hosts) == 1 else None
+            if (
+                len(origins) != 1
+                or host is None
+                or not self._origin_matches(
+                    origins[0], scope.get("scheme", "http"), host
+                )
+            ):
+                await PlainTextResponse("Invalid MCP Origin", 403)(scope, receive, send)
+                return
         authorization = headers.getlist("authorization")
         if self.token is not None and (
             len(authorization) != 1

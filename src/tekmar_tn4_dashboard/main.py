@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import secrets
 from pathlib import Path
 
@@ -18,17 +17,6 @@ _DEFAULT_BAUDRATE = 9600
 
 def default_baudrate(*, vendor: bool, serial: bool) -> int:
     return _CUSTOM_SERIAL_BAUDRATE if serial and not vendor else _DEFAULT_BAUDRATE
-
-
-def dns_hostname(value: str) -> str:
-    if len(value) > 253 or not all(
-        re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
-        for label in value.split(".")
-    ):
-        raise argparse.ArgumentTypeError(
-            "expected an exact DNS name without a scheme, port or wildcard"
-        )
-    return value.lower()
 
 
 def operator_key(path: Path, label: str = "operator") -> str:
@@ -95,21 +83,11 @@ def main() -> None:
         type=Path,
         help="optionally require a separate diagnostics bearer key on /mcp",
     )
-    parser.add_argument(
-        "--mcp-host",
-        type=dns_hostname,
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="accept this exact additional DNS name on /mcp (repeatable)",
-    )
     args = parser.parse_args()
     if args.compat_host and args.compat_port is None:
         parser.error("--compat-host requires --compat-port")
     if args.mcp_key_file and not args.mcp:
         parser.error("--mcp-key-file requires MCP to be enabled")
-    if args.mcp_host and not args.mcp:
-        parser.error("--mcp-host requires MCP to be enabled")
     if args.compat_port is not None and not 1 <= args.compat_port <= 65535:
         parser.error("--compat-port must be between 1 and 65535")
     if args.vendor and (args.errors or args.mode != "normal"):
@@ -143,7 +121,6 @@ def main() -> None:
             gateway,
             operator_key(args.key_file) if args.key_file else None,
             mcp_enabled=args.mcp,
-            mcp_hosts=tuple(args.mcp_host),
             mcp_token=operator_key(args.mcp_key_file, "MCP")
             if args.mcp_key_file
             else None,

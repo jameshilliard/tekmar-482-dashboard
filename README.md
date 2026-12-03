@@ -160,12 +160,10 @@ Capture loss and history eviction are reported separately.
 MCP is enabled by default. Use `--no-mcp` to disable the endpoint or
 `--mcp-key-file PATH` to require a separate diagnostics bearer key. Clients
 send that key via `Authorization: Bearer <key>`; it does not grant operator
-access. Use the direct dashboard address or the server's hostname. For a
-DNS alias (including a VPN hostname), pass `--mcp-host gateway.example.net`.
-Repeat the option for additional exact names. Unlisted names receive HTTP
-421; DNS suffixes and wildcards are not accepted. Host and Origin are
-checked, and no cross-origin browser access is enabled. Treat
-tool results as local telemetry and share them only with trusted clients.
+access. Use any hostname or IP address that reaches the dashboard, including
+a VPN alias. MCP does not resolve or allowlist hostnames. When a client
+sends an Origin, it must match the requested scheme, host and port. Keep
+this service on a trusted network or configure a diagnostics key.
 
 ## Controls and privacy
 
