@@ -507,7 +507,7 @@ class ServerTests(unittest.TestCase):
             {"port_mask": 31, "gateway_drops": list(map(str, drops))},
         )
 
-    def test_block_inspection_is_passive_and_refresh_requires_confirmation(
+    def test_block_inspection_is_passive_and_refresh_starts_on_request(
         self,
     ) -> None:
         client, gw = self.make_client()
@@ -524,22 +524,54 @@ class ServerTests(unittest.TestCase):
         with patch.object(
             gw, "action", new_callable=AsyncMock, return_value={}
         ) as action:
-            self.assertEqual(client.get(url).json()["blocks"][0]["block"], 0x62)
+            block = client.get(url).json()["blocks"][0]
+            self.assertEqual(block["block"], 0x62)
+            self.assertEqual(block["payload_hex"], sample.message.payload.hex())
             self.assertEqual(
                 client.get(url + "/98").json()["payload_hex"],
                 sample.message.payload.hex(),
             )
             self.assertEqual(client.get(url + "/98?selector=1").status_code, 404)
             op = {"name": "refresh-blocks", "values": {"peer": key}}
-            self.assertEqual(client.post("/api/operations", json=op).status_code, 422)
+            action.assert_not_awaited()
+            self.assertEqual(client.post("/api/operations", json=op).status_code, 200)
+            action.assert_awaited_once_with("refresh-blocks", {"peer": key}, False)
+
+    def test_only_read_only_refreshes_skip_review(self) -> None:
+        client, gw = self.make_client("test-key")
+        url = "/api/operations"
+        headers = {"Authorization": "Bearer test-key"}
+        with patch.object(
+            gw, "action", new_callable=AsyncMock, return_value={}
+        ) as action:
+            for name in ("refresh-blocks", "inventory-read"):
+                op = {"name": name}
+                self.assertEqual(client.post(url, json=op).status_code, 401)
+                self.assertEqual(
+                    client.post(
+                        url, json=op, headers=headers | {"Origin": "http://other.test"}
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    client.post(
+                        url, json={**op, "apply": True}, headers=headers
+                    ).status_code,
+                    422,
+                )
+            for name in ("device-setting", "raw-send", "monitor", "trpc"):
+                self.assertEqual(
+                    client.post(url, json={"name": name}, headers=headers).status_code,
+                    422,
+                )
             action.assert_not_awaited()
             self.assertEqual(
                 client.post(
-                    "/api/operations", json={**op, "confirmed": True}
+                    url, json={"name": "inventory-read"}, headers=headers
                 ).status_code,
                 200,
             )
-            action.assert_awaited_once_with("refresh-blocks", {"peer": key}, False)
+            action.assert_awaited_once_with("inventory-read", {}, False)
 
     def test_structured_tool_descriptors_include_subcommands_and_known_registers(
         self,

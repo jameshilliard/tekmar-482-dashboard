@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable
+from functools import lru_cache
 
 from tekmar_tn4 import (
+    FloorLimit,
     NativeAddress,
     NativeBlockQuery,
-    NativeFrame,
     NativeIdentity,
+    NativeMessage,
     NativePath,
     NativeReader,
+    OperatingPolicyBlock,
+    RoomLimit,
+    SnowmeltBlock,
+    WritableBlock,
 )
-from tekmar_tn4._native_payloads.layouts import BLOCK_SELECTORS
+from tekmar_tn4._native_payloads.layouts import BLOCK_SELECTORS, LinkCounterBlock
 from tekmar_tn4._native_payloads.products import (
     AVAILABILITY_FIELDS,
     block_selectors,
@@ -22,33 +28,41 @@ from tekmar_tn4._native_payloads.products import (
 from tekmar_tn4.constants import DEFAULT_BLOCK_TIMEOUT
 from tekmar_tn4.native_identity import check_identity
 
-from .feed import BlockKey, Feed, Row, block_label
+from .feed import MAX_BLOCK_SAMPLES, BlockKey, Feed, Row, block_label
 from .native_layout import native_spans
 from .trace_view import native_quality
 from .wire_layout import byte_diagram
+
+BLOCK_TITLES = {
+    0: "Identification",
+    **{
+        block.value: block.name.replace("_", " ").capitalize()
+        for block in (
+            *WritableBlock,
+            *LinkCounterBlock,
+            *FloorLimit,
+            *RoomLimit,
+            *OperatingPolicyBlock,
+            *SnowmeltBlock,
+        )
+    },
+}
 
 
 def ordered(keys: Iterable[BlockKey]) -> list[BlockKey]:
     return sorted(keys, key=lambda k: (k[0], -1 if k[1] is None else k[1]))
 
 
-def describe_report(frame: NativeFrame) -> Row:
-    fields = frame.decoded
-    _, payload = native_spans(frame, fields)
-    quality, reason = native_quality(frame, fields, payload)
-    diagram = byte_diagram(frame.message.payload, payload["children"])
+@lru_cache(maxsize=MAX_BLOCK_SAMPLES)
+def describe_report(message: NativeMessage) -> Row:
+    """Reuse unchanged payload diagrams when one field in the device list changes."""
+    fields = message.decoded
+    _, payload = native_spans(message, fields, expand_slot_mask=False)
+    quality, reason = native_quality(message, fields, payload)
+    diagram = byte_diagram(message.payload, [payload])
     return {
         "payload_hex": diagram["wire_hex"],
-        "fields": [
-            {
-                "end": part["end"],
-                "label": part["label"],
-                "coverage": part.get("coverage", "mapped"),
-            }
-            for part in diagram["layout"]
-        ],
-        "notes": payload.get("notes", {}),
-        "unknown_notes": payload.get("unknown_notes", []),
+        "layout": diagram["layout"],
         "quality": quality,
         "reason": reason,
     }
@@ -60,7 +74,8 @@ def report_index(feed: Feed, key: str) -> list[Row]:
         {
             "block": b,
             "selector": s,
-            "fields": feed.peers[key]["blocks"][block_label((b, s))],
+            "title": BLOCK_TITLES.get(b),
+            **describe_report(samples[b, s].message),
         }
         for b, s in ordered(samples)
     ]

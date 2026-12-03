@@ -537,7 +537,7 @@ def payload_layout(message: NativeMessage, fields: Values) -> list[Field]:
 
 
 def native_spans(
-    frame: NativeFrame | NativeMessage, fields: Values
+    frame: NativeFrame | NativeMessage, fields: Values, *, expand_slot_mask: bool = True
 ) -> tuple[Span, Span]:
     message = frame.message if isinstance(frame, NativeFrame) else frame
     named_values = _NAMED_VALUES.get(message.name or "", set())
@@ -579,6 +579,10 @@ def native_spans(
                     else ", ".join(slots)
                 )
                 part["label"] += ": " + (supported or "none")
+                if not expand_slot_mask:
+                    result.append(part)
+                    index += 1
+                    continue
             pos = 0
             bits: list[Bit] = []
             for spec in field.groups:

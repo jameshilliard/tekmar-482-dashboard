@@ -37,13 +37,20 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
         for s in ("02", "04"):
             sample = frame("430007" + s + "3412")
             self.feed.observe(sample, sample.decoded)
+        reports = report_index(self.feed, self.key)
         self.assertEqual(
-            [r["selector"] for r in report_index(self.feed, self.key)], [None, 2, 4]
+            [(r["block"], r["selector"], r["payload_hex"]) for r in reports],
+            [
+                (0, None, "000007563412"),
+                (0x43, 2, "430007023412"),
+                (0x43, 4, "430007043412"),
+            ],
         )
-        view = describe_report(sample)
+        self.assertEqual(reports[-1]["title"], "Boiler runtime")
+        view = describe_report(sample.message)
         self.assertEqual(view["payload_hex"], "430007043412")
         self.assertEqual(
-            [(f["end"], f["label"]) for f in view["fields"]],
+            [(f["end"], f["label"]) for f in view["layout"][0]["children"]],
             [
                 (2, "block id: 67 (LE)"),
                 (3, "Supported slots: 1, 2, 3"),
@@ -66,14 +73,14 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
             ("62000f1122", "1, 2, 3, 4", [(5, "invalid")], "error"),
         ):
             with self.subTest(raw=raw):
-                view = describe_report(frame(raw))
+                view = describe_report(frame(raw).message)
                 self.assertEqual(view["payload_hex"], raw)
                 self.assertEqual(view["quality"], quality)
+                fields = view["layout"][0]["children"]
+                self.assertEqual(fields[1]["label"], "Supported slots: " + slots)
+                self.assertNotIn("bits", fields[1])
                 self.assertEqual(
-                    view["fields"][1]["label"], "Supported slots: " + slots
-                )
-                self.assertEqual(
-                    [(f["end"], f["coverage"]) for f in view["fields"][2:]], tail
+                    [(f["end"], f.get("coverage", "mapped")) for f in fields[2:]], tail
                 )
 
     def test_thermostat_values_are_attached_to_their_bytes(self) -> None:
@@ -83,9 +90,10 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
             ("1000012f", "monday: 07:50", {"event": "wake"}),
         ):
             with self.subTest(raw=raw):
-                view = describe_report(frame(raw))
-                self.assertEqual(view["fields"][-1]["label"], label)
-                self.assertEqual(view["notes"], notes)
+                view = describe_report(frame(raw).message)
+                payload = view["layout"][0]
+                self.assertEqual(payload["children"][-1]["label"], label)
+                self.assertEqual(payload.get("notes", {}), notes)
 
     async def test_progress_and_unanswered_read_preserve_previous_sample(self) -> None:
         for sample in (frame("03000101"), frame("a8000101")):

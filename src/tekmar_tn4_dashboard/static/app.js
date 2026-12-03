@@ -507,7 +507,7 @@ function controlPaths(group) {
 const blockPanels = new Set();
 function blockSection(peer) {
   const panel = new DeviceBlocks(peer, (source, report) =>
-    review({ name: "refresh-blocks", values: { peer: source } }, report));
+    runOperation({ name: "refresh-blocks", values: { peer: source } }, report));
   blockPanels.add(panel);
   return panel.root;
 }
@@ -516,6 +516,11 @@ function updateBlockPanels() {
     if (!$("#detail").open || !p.root.isConnected) blockPanels.delete(p);
     else p.update(state.peers.find((peer) => peer.key === p.key), state.status, state.block_refresh, connected);
   }
+  updateRefreshButtons();
+}
+function updateRefreshButtons() {
+  $("#refresh-devices").disabled = busy || !connected || state.status.connection !== "online" || state.status.mode !== "normal";
+  for (const p of blockPanels) p.button.disabled = busy || !p.canRefresh;
 }
 function deviceSections(groups) {
   const root = el("div", null, "device-sections"), nav = el("div", null, "device-switch");
@@ -715,7 +720,7 @@ function settingForm(d) {
   };
   return form;
 }
-$("#refresh-devices").onclick = () => review({ name: "inventory-read" });
+$("#refresh-devices").onclick = () => runOperation({ name: "inventory-read" });
 function climateDevices() {
   const select = $("#climate-device"),
     ds = state.devices.filter((d) => d.controls?.length);
@@ -1062,16 +1067,22 @@ function showResult(output) {
   );
 }
 $("#dismiss-output").onclick = () => ($("#output").hidden = true);
-function review(payload, report = null) {
+function canRun(report) {
   if (catalog.locked && !key) {
     $("#auth").showModal();
-    return;
+    return false;
   }
   if (busy) {
-    showResult("Another operation is in progress.");
-    return;
+    const message = "Another operation is in progress.";
+    if (report) report(null, message);
+    else showResult(message);
+    return false;
   }
-  pending = { payload: { ...payload, confirmed: true }, report };
+  return true;
+}
+function review(payload) {
+  if (!canRun()) return;
+  pending = payload;
   const settings = { ...payload.values };
   delete settings.owner;
   $("#review").replaceChildren(
@@ -1083,13 +1094,16 @@ function review(payload, report = null) {
   );
   $("#confirm").showModal();
 }
-$("#execute").onclick = async () => {
+$("#execute").onclick = () => {
   const request = pending;
   pending = null;
   $("#confirm").close();
-  if (!request || busy) return;
-  const { payload: op, report } = request;
+  if (request) runOperation({ ...request, confirmed: true });
+};
+async function runOperation(op, report = null) {
+  if (!canRun(report)) return;
   busy = true;
+  updateRefreshButtons();
   if (!report) showResult("Operation in progress…");
   try {
     const res = await post("/api/operations", op);
@@ -1100,8 +1114,9 @@ $("#execute").onclick = async () => {
     else showResult(err.message);
   } finally {
     busy = false;
+    updateRefreshButtons();
   }
-};
+}
 function mask(name) {
   return $$('input[name="' + name + '"]:checked').map((input) =>
     Number(input.value),

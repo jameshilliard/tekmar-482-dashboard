@@ -26,17 +26,17 @@ from tekmar_tn4_dashboard.gateway import Gateway
 
 
 async def read(
-    reports: dict[int, NativeFrame],
-    calls: list[int],
+    identity: NativeFrame,
+    calls: list[tuple[int, int | None]],
     release: threading.Event,
     port: int,
     query: NativeBlockQuery,
     **kwargs: object,
 ) -> NativeBlockBatch:
-    calls.append(query.block_id)
+    calls.append((query.block_id, query.selector))
     if query.block_id:
         await asyncio.to_thread(release.wait, 12)
-    answers = () if query.block_id else (reports[0],)
+    answers = () if query.block_id else (identity,)
     return NativeBlockBatch(port, query, TxResult(port, TxStatus.ACK), answers)
 
 
@@ -56,18 +56,22 @@ def main() -> None:
             path = NativeAddress(0x13, 3)
             address = path.tha_address(1)
             assert address is not None
-            # An unfamiliar product; refresh only the three observed blocks.
-            reports = {
-                b: NativeFrame(
+            # An unfamiliar product; refresh only the observed blocks and selectors.
+            reports = [
+                NativeFrame(
                     1, 1, NativeMessage(0x2E7, path, bytes.fromhex(data)).to_bytes()
                 )
-                for b, data in [
-                    (0, "000007 563412"),
-                    (5, "050001 2f"),
-                    (98, "6200ff 34120000 ff000000"),
-                ]
-            }
-            for frame in reports.values():
+                for data in (
+                    "000007 563412",
+                    "050003 2f25",
+                    "100001 2f",
+                    "380007 022f30",
+                    "380007 043031",
+                    "520000",
+                    "6200ff 34120000 ff000000",
+                )
+            ]
+            for frame in reports:
                 feed.observe(frame, frame.decoded)
             feed.inventory[address] = {
                 "key": f"tha:{address}",
@@ -88,60 +92,103 @@ def main() -> None:
 
             with (
                 patch.object(gateway, "start"),
+                patch.object(
+                    gateway.inventory, "refresh", new_callable=AsyncMock
+                ) as inventory,
                 patch(
                     "tekmar_tn4_dashboard.gateway.BridgeManagement", autospec=True
                 ) as manager,
                 serve(Path(temp) / f"{width}.sqlite3", gateway) as url,
             ):
                 manager.return_value.read_block_group.side_effect = partial(
-                    read, reports, calls, release
+                    read, reports[0], calls, release
                 )
                 page = browser.new_page(viewport={"width": width, "height": height})
                 errors = []
                 page.on(
                     "pageerror", lambda err, failures=errors: failures.append(str(err))
                 )
+                loads = []
+                page.on(
+                    "request",
+                    lambda req, seen=loads: (
+                        seen.append(req.url) if "/blocks" in req.url else None
+                    ),
+                )
                 try:
                     page.goto(url)
                     page.locator(f'[data-device="tha:{address}"] button').first.click()
                     modal = page.locator("#detail")
-                    decode = modal.locator(".block-decode")
-                    modal.get_by_role("button", name="0x05", exact=False).click()
-                    setpoint = decode.get_by_role("row").filter(has_text="74.3 °F")
-                    expect(setpoint.get_by_role("cell").first).to_have_text("2F")
-                    entry = modal.get_by_role("button", name="0x62", exact=False)
-                    entry.click()
-                    table = decode.get_by_role("table", name="Block 0x62 payload")
-                    expect(table.locator("tbody code")).to_have_text(
-                        ["62 00", "FF", "34 12 00 00", "FF", "00", "00", "00"]
+                    rows = modal.locator(".block-entry")
+                    expect(rows.locator("h4")).to_have_text(
+                        ["0x00", "0x05", "0x10", "0x38 / 2", "0x38 / 4", "0x52", "0x62"]
                     )
+                    for row, report in zip(rows.all(), reports, strict=True):
+                        expect(row.locator(".wire-byte code")).to_have_text(
+                            report.message.payload.hex(" ").upper().split()
+                        )
                     expect(
-                        table.get_by_role("row").filter(has_text="4660").locator("code")
-                    ).to_have_text("34 12 00 00")
-                    expect(table.locator("tr.unknown")).to_have_count(4)
-                    expect(decode.locator(".payload-status")).to_have_text(
-                        "11 B · Partially decoded"
+                        rows.nth(1)
+                        .locator(".wire-field")
+                        .filter(has_text="74.3 °F")
+                        .locator("code")
+                    ).to_have_text("2F")
+                    expect(rows.nth(2).locator(".derived-fields")).to_contain_text(
+                        "event: wake"
                     )
-                    expect(modal.locator(".frame-diagram")).to_have_count(0)
-                    assert table.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
-                    assert not calls
-                    modal.get_by_role("button", name="Refresh blocks").click()
-                    expect(page.locator("#confirm")).to_be_visible()
-                    assert not calls
-                    page.locator("#execute").click()
+                    expect(rows.nth(5)).to_contain_text("Supported slots: none")
+                    entry = rows.last
+                    expect(
+                        entry.locator('.wire-field[data-coverage="unknown"]')
+                    ).to_have_count(4)
+                    expect(entry).to_contain_text("Partial decode")
+                    expect(
+                        rows.locator(
+                            ".boundary,.length,.checksum,[data-part=header],details,button"
+                        )
+                    ).to_have_count(0)
+                    entry.scroll_into_view_if_needed()
+                    expect(entry).to_be_in_viewport()
+                    assert rows.evaluate_all(
+                        "els => els.every(e => e.scrollWidth <= e.clientWidth + 1)"
+                    )
+                    assert len(loads) == 1 and not calls
+                    refresh = modal.get_by_role("button", name="Refresh blocks")
+                    refresh.click()
+                    expect(page.locator("#confirm")).to_be_hidden()
+                    expect(refresh).to_be_disabled()
                     expect(modal.get_by_role("progressbar")).to_have_attribute(
                         "value", "1"
                     )
-                    expect(modal.locator(".block-status")).to_contain_text("1 / 3")
+                    expect(modal.locator(".block-status")).to_contain_text("1 / 7")
                     if args.screenshots:
                         page.screenshot(path=args.screenshots / f"device-{width}.png")
                     assert modal.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
                     release.set()
                     expect(modal.locator(".block-status")).to_contain_text("Finished")
                     expect(entry).to_contain_text("No reply")
-                    assert calls == [0, 5, 98] and not errors, (calls, errors)
+                    expect(refresh).to_be_enabled()
+                    assert calls == [
+                        (0, None),
+                        (5, None),
+                        (16, None),
+                        (56, 2),
+                        (56, 4),
+                        (82, None),
+                        (98, None),
+                    ]
+                    modal.get_by_role("button", name="Close details").click()
+                    page.get_by_role(
+                        "button", name="Read inventory and configuration"
+                    ).click()
+                    expect(page.locator("#confirm")).to_be_hidden()
+                    expect(page.locator("#result")).to_contain_text(
+                        "count", ignore_case=True
+                    )
+                    inventory.assert_awaited_once()
+                    assert not errors, errors
                     print(
-                        f"{width}x{height}: payload bytes, field decodes, confirmation, live progress and stale result passed"
+                        f"{width}x{height}: all payload diagrams, one-click reads, live progress and stale results passed"
                     )
                 finally:
                     release.set()

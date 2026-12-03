@@ -236,7 +236,7 @@ def create_app(
         frame = feed.block_frames.get(key, {}).get((block, selector))
         if frame is None:
             raise HTTPException(404, "No matching block report on this connection")
-        return describe_report(frame)
+        return describe_report(frame.message)
 
     @app.get("/api/catalog")
     async def commands() -> dict[str, Any]:
@@ -350,7 +350,10 @@ def create_app(
 
     @app.post("/api/operations", dependencies=[Depends(operator)])
     async def operate(op: Operation) -> dict[str, Any]:
-        if not op.confirmed:
+        if op.name in {"refresh-blocks", "inventory-read"}:
+            if op.apply:
+                raise HTTPException(422, "Refresh operations are read-only")
+        elif not op.confirmed:
             raise HTTPException(422, "Explicit operator confirmation is required")
         try:
             if op.name in {
