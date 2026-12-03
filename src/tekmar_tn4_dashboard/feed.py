@@ -8,7 +8,7 @@ from collections import deque
 from collections.abc import Mapping
 from dataclasses import fields, is_dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, TypedDict
 
 from tekmar_tn4 import (
     CaptureGap,
@@ -19,7 +19,7 @@ from tekmar_tn4 import (
     TrpcMethod,
     TrpcPacket,
 )
-from tekmar_tn4._native_payloads.layouts import BLOCK_SELECTORS
+from tekmar_tn4.native import BlockKey
 from tekmar_tn4.units import degh_to_fahrenheit
 
 from .endpoints import native_key
@@ -31,7 +31,14 @@ Row = dict[str, Any]
 HISTORY = 1200
 WINDOW = 60
 MAX_BLOCK_SAMPLES = 256
-type BlockKey = tuple[int, int | None]
+
+
+class PortTraffic(TypedDict):
+    port: int
+    rx: int
+    tx: int
+    invalid: int
+    last: float | None
 
 
 def block_label(key: BlockKey) -> str:
@@ -74,7 +81,7 @@ class Feed:
             "features": [],
             "revision": None,
         }
-        self.ports: list[Row] = []
+        self.ports: list[PortTraffic] = []
         self.bins: list[deque[tuple[int, int]]] = []
         self.set_ports(range(5))
         self.counters: dict[str, Row] = {}
@@ -126,9 +133,12 @@ class Feed:
         if layer == "tn4" and isinstance(port, int) and 0 <= port < len(self.ports):
             entry = self.ports[port]
             entry["last"] = now
-            field = {"rx": "rx", "tx": "tx", "rx_invalid": "invalid"}.get(direction)
-            if field:
-                entry[field] += 1
+            if direction == "rx":
+                entry["rx"] += 1
+            elif direction == "tx":
+                entry["tx"] += 1
+            elif direction == "rx_invalid":
+                entry["invalid"] += 1
             buckets = self.bins[port]
             tick = int(now)
             count = buckets.pop()[1] if buckets and buckets[-1][0] == tick else 0
@@ -257,18 +267,11 @@ class Feed:
 
     def remember_block(self, key: str, frame: NativeFrame, decoded: Values) -> None:
         """Keep one actual report per block/instance without synthesizing trace events."""
-        payload = frame.message.payload
+        report = frame.message.block_report
         peer = self.peers.get(key)
-        if peer is None or len(payload) < 3:
+        if peer is None or report is None:
             return
-        block = int.from_bytes(payload[:2], "little")
-        layout = BLOCK_SELECTORS.get(block)
-        selector = (
-            payload[3] & layout[1]
-            if layout and payload[2] & 1 and len(payload) > 3
-            else None
-        )
-        slot = (block, selector)
+        slot = report.key
         samples = self.block_frames.setdefault(key, {})
         previous = samples.get(slot)
         # Trace and the addressed response can carry the same observation.

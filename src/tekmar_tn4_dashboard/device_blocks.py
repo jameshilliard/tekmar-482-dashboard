@@ -20,8 +20,11 @@ from tekmar_tn4 import (
     SnowmeltBlock,
     WritableBlock,
 )
-from tekmar_tn4._native_payloads import sensors
-from tekmar_tn4._native_payloads.layouts import (
+from tekmar_tn4.constants import DEFAULT_BLOCK_TIMEOUT
+from tekmar_tn4.native import BlockKey
+from tekmar_tn4.native_identity import check_identity
+from tekmar_tn4.native_payloads import sensors
+from tekmar_tn4.native_payloads.layouts import (
     BLOCK_SELECTORS,
     FILTER_DATA,
     LOCAL_SCHEDULE_OVERRIDE,
@@ -29,16 +32,14 @@ from tekmar_tn4._native_payloads.layouts import (
     RELAY_STATUS,
     LinkCounterBlock,
 )
-from tekmar_tn4._native_payloads.products import (
+from tekmar_tn4.native_payloads.products import (
     AVAILABILITY_FIELDS,
     NativeProduct,
     block_selectors,
     identify_product,
 )
-from tekmar_tn4.constants import DEFAULT_BLOCK_TIMEOUT
-from tekmar_tn4.native_identity import check_identity
 
-from .feed import MAX_BLOCK_SAMPLES, BlockKey, Feed, Row, block_label
+from .feed import MAX_BLOCK_SAMPLES, Feed, Row, block_label
 from .native_layout import native_spans
 from .trace_view import native_quality
 from .wire_layout import byte_diagram

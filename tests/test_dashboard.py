@@ -172,6 +172,16 @@ class FeedTests(unittest.TestCase):
         self.assertTrue(feed.peers)
         self.assertEqual((feed.ports[3]["rx"], feed.ports[3]["tx"]), (1, 1))
 
+    def test_port_traffic_snapshot_keeps_direction_counters_separate(self) -> None:
+        feed = Feed()
+        for direction in ("rx", "rx", "rx_invalid", "tx"):
+            feed.publish("tn4", direction, "Synthetic frame", port=1)
+        stats = feed.snapshot()["ports"][1]
+        self.assertEqual((stats["rx"], stats["tx"], stats["invalid"]), (2, 1, 1))
+        self.assertEqual(stats["port"], 1)
+        self.assertIsInstance(stats["last"], float)
+        self.assertIsNone(feed.ports[0]["last"])
+
     def test_bit_meanings_belong_to_the_correct_thermostat_byte_and_range(self) -> None:
         for status, expected in ((0x13, "Occupied (2-event)"), (0x1F, "unknown")):
             body = (

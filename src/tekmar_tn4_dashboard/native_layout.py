@@ -3,9 +3,9 @@
 from dataclasses import dataclass
 
 from tekmar_tn4 import NativeFrame, NativeMessage, StageCommand, fahrenheit_to_celsius
-from tekmar_tn4._native_payloads import block_fields, control_words
-from tekmar_tn4._native_payloads.codec import SETBACK
-from tekmar_tn4._native_payloads.layouts import (
+from tekmar_tn4.native_payloads import block_fields, control_words
+from tekmar_tn4.native_payloads.codec import SETBACK
+from tekmar_tn4.native_payloads.layouts import (
     BLOCK_SELECTORS,
     FIXED_BLOCKS,
     SETPOINT_FIELDS,
@@ -381,8 +381,8 @@ def payload_layout(message: NativeMessage, fields: Values) -> list[Field]:
             request.append(("arguments", 4))
         elif (
             selector := BLOCK_SELECTORS.get(int.from_bytes(raw[:2], "little"))
-        ) and selector[0] in fields:
-            request.append(selector[0])
+        ) and selector.field in fields:
+            request.append(selector.field)
         if "request_reserved_raw" in fields:
             request.append(flags("Reserved", ("Reserved", 8, "request_reserved_raw")))
         return request
