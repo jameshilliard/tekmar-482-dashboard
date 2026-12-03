@@ -135,7 +135,7 @@ class McpHttpTests(unittest.TestCase):
         self.assertFalse(result.get("isError", False), result)
         return result["structuredContent"]
 
-    def test_protocol_and_read_only_tools_share_the_dashboard(self) -> None:
+    def test_protocol_and_annotated_tools_share_the_dashboard(self) -> None:
         client, gateway = self.server()
         result = self.call(
             client,
@@ -147,6 +147,7 @@ class McpHttpTests(unittest.TestCase):
             },
         )
         self.assertEqual(result["result"]["serverInfo"]["name"], "tekmarshark")
+        self.assertIn("viewfinder_pin", result["result"]["instructions"])
         tools = self.call(client, "tools/list")["result"]["tools"]
         self.assertEqual(
             {t["name"] for t in tools},
@@ -161,9 +162,28 @@ class McpHttpTests(unittest.TestCase):
                 "archive_search",
                 "archive_frame",
                 "archive_coverage",
+                "viewfinder_pin",
+                "viewfinder_pins",
+                "viewfinder_frame",
+                "viewfinder_unpin",
             },
         )
-        self.assertTrue(all(t["annotations"]["readOnlyHint"] for t in tools))
+        self.assertEqual(
+            {t["name"] for t in tools if not t["annotations"]["readOnlyHint"]},
+            {"viewfinder_pin", "viewfinder_unpin"},
+        )
+        for tool in tools:
+            with self.subTest(tool=tool["name"]):
+                self.assertTrue(tool["title"] and tool["description"])
+                annotations = tool["annotations"]
+                self.assertFalse(annotations["openWorldHint"])
+                self.assertTrue(annotations["idempotentHint"])
+                self.assertNotEqual(
+                    annotations["destructiveHint"], annotations["readOnlyHint"]
+                )
+                for key, prop in tool["inputSchema"]["properties"].items():
+                    options = [prop, *prop.get("anyOf", ())]
+                    self.assertTrue(any(s.get("description") for s in options), key)
         gateway.feed.state(
             "Connected",
             connection="online",

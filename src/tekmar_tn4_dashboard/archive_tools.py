@@ -4,71 +4,58 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from typing import Annotated, Literal
+from typing import Annotated
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from .archive_view import decode, detail, summary
 from .feed import Feed, Row
 from .frame_log import FrameLog, FrameRange
 from .frame_renderer import ReplayDecoder
-from .history import TraceLayer
-
-type Cursor = Annotated[int, Field(ge=0, le=2**63 - 1)]
-type Quality = Literal["good", "partial", "error", "info"]
-type Port = Annotated[int, Field(ge=0, le=4)]
-type MessageId = Annotated[int, Field(ge=0, le=1023)]
-type UnixTime = Annotated[float, Field(ge=0, allow_inf_nan=False)]
-_SUMMARY = (
-    "id",
-    "run_id",
-    "seq",
-    "at",
-    "layer",
-    "direction",
-    "port",
-    "ports",
-    "bus_mask",
-    "timestamp_ds",
-    "message_id",
-    "name",
-    "quality",
-    "reason",
-    "gateway_ms",
+from .mcp_schema import (
+    AfterId,
+    EndTime,
+    FrameId,
+    IncludeHex,
+    IncludeLayout,
+    Layer,
+    MessageId,
+    PageSize,
+    Port,
+    Quality,
+    StartTime,
+    ThroughId,
+    tool_input,
 )
-
-
-def _decode(renderer: ReplayDecoder, row: Row) -> Row:
-    if not row.get("wire_hex"):
-        return {"quality": "not_a_frame", "reason": row["name"]}
-    try:
-        return renderer.replay(row)
-    except Exception as exc:
-        # Keep the rest of the corpus usable when the parser under test fails.
-        return {"quality": "decoder_error", "reason": f"{type(exc).__name__}: {exc}"}
 
 
 def archive_tools(mcp: MCPServer, feed: Feed, readonly: ToolAnnotations) -> None:
     def archive() -> FrameLog:
         if feed.frame_log is None:
-            raise ValueError(
+            raise ToolError(
                 "No frame log configured; start the dashboard with --frame-log FILE"
             )
         return feed.frame_log
 
-    @mcp.tool(annotations=readonly)
+    async def read_page(query: FrameRange, limit: int) -> Row:
+        with tool_input():
+            return await archive().page(query, limit)
+
+    @mcp.tool(title="Search the persistent frame archive", annotations=readonly)
     async def archive_search(
-        after_id: Cursor = 0,
-        through_id: Cursor | None = None,
-        layer: TraceLayer | None = None,
+        after_id: AfterId = 0,
+        through_id: ThroughId | None = None,
+        layer: Layer | None = None,
         port: Port | None = None,
         message_id: MessageId | None = None,
         captured_quality: Quality | None = None,
-        start_at: UnixTime | None = None,
-        end_at: UnixTime | None = None,
-        limit: Annotated[int, Field(ge=1, le=64)] = 20,
-        include_hex: bool = False,
+        start_at: StartTime | None = None,
+        end_at: EndTime | None = None,
+        limit: PageSize = 20,
+        include_hex: IncludeHex = False,
     ) -> Row:
         """Search the persistent log in capture order. Quality and names are as captured.
 
@@ -76,8 +63,11 @@ def archive_tools(mcp: MCPServer, feed: Feed, readonly: ToolAnnotations) -> None
         service restarts; after_id is exclusive, through_id inclusive. Time ranges are
         [start_at, end_at). retention_truncated means earlier IDs have been evicted.
         Use archive_frame or archive_coverage to run the current parser on these bytes.
+        To pin a live observation, narrow the time/layer, match run_id from
+        network_status.frame_log and the live seq, then pass this archive_id
+        and the matching record's id (not seq) to viewfinder_pin.
         """
-        result = await archive().page(
+        result = await read_page(
             FrameRange(
                 after_id,
                 through_id,
@@ -90,54 +80,49 @@ def archive_tools(mcp: MCPServer, feed: Feed, readonly: ToolAnnotations) -> None
             ),
             limit,
         )
-        keys = (*_SUMMARY, "hex", "wire_hex") if include_hex else _SUMMARY
         result["records"] = [
-            {k: row[k] for k in keys if k in row} for row in result["records"]
+            summary(row, include_hex=include_hex) for row in result["records"]
         ]
         return result
 
-    @mcp.tool(annotations=readonly)
+    @mcp.tool(title="Inspect and re-decode an archive frame", annotations=readonly)
     async def archive_frame(
-        frame_id: Annotated[int, Field(ge=1, le=2**63 - 1)],
-        include_layout: bool = False,
+        frame_id: FrameId,
+        include_layout: IncludeLayout = False,
     ) -> Row:
-        """Read one durable ID, including captured fields and wire hex, and decode it again without I/O."""
-        page = await archive().page(FrameRange(after_id=frame_id - 1), 1)
+        """Compare captured fields and original wire bytes with the current decoder.
+
+        Use include_layout to locate a byte, then viewfinder_pin with the archive
+        identity, record ID and an optional wire offset to show it to the user.
+        found=false means the ID is missing or no longer retained.
+        """
+        page = await read_page(FrameRange(after_id=frame_id - 1), 1)
         if not page["records"] or (row := page["records"][0])["id"] != frame_id:
             return {
                 "found": False,
                 "oldest_id": page["oldest_id"],
                 "latest_id": page["latest_id"],
             }
-        decoded = await asyncio.to_thread(_decode, ReplayDecoder(), row)
-        keys: tuple[str, ...] = (
-            "name",
-            "quality",
-            "reason",
-            "fields",
-            "notice",
-            "message_id",
-            "endpoints",
-        )
-        if include_layout:
-            keys += ("layout", "escapes")
-        return {
-            "found": True,
-            "captured": row,
-            "current": {k: decoded[k] for k in keys if k in decoded},
-        }
+        return await detail(row, layout=include_layout)
 
-    @mcp.tool(annotations=readonly)
+    @mcp.tool(title="Measure decoder coverage on a fixed corpus", annotations=readonly)
     async def archive_coverage(
-        after_id: Cursor = 0,
-        through_id: Cursor | None = None,
-        layer: TraceLayer | None = None,
+        after_id: AfterId = 0,
+        through_id: ThroughId | None = None,
+        layer: Layer | None = None,
         port: Port | None = None,
         message_id: MessageId | None = None,
         captured_quality: Quality | None = None,
-        start_at: UnixTime | None = None,
-        end_at: UnixTime | None = None,
-        limit: Annotated[int, Field(ge=1, le=256)] = 128,
+        start_at: StartTime | None = None,
+        end_at: EndTime | None = None,
+        limit: Annotated[
+            int,
+            Field(
+                ge=1,
+                le=256,
+                description="Maximum records to re-decode this call; sum current and transitions across pages.",
+            ),
+        ] = 128,
     ) -> Row:
         """Replay one page from original packet bytes with the installed parser, never on the bus.
 
@@ -146,7 +131,7 @@ def archive_tools(mcp: MCPServer, feed: Feed, readonly: ToolAnnotations) -> None
         are durable IDs for archive_frame. Unfiltered replay also catches regressions
         from previously good frames. An archive/capture gap isn't an invalid frame.
         """
-        page = await archive().page(
+        page = await read_page(
             FrameRange(
                 after_id,
                 through_id,
@@ -168,7 +153,7 @@ def archive_tools(mcp: MCPServer, feed: Feed, readonly: ToolAnnotations) -> None
             unresolved: Counter[tuple[str, str, int | None]] = Counter()
             first: dict[tuple[str, str, int | None], int] = {}
             for row in page.pop("records"):
-                decoded = _decode(renderer, row)
+                decoded = decode(renderer, row)
                 verdict = decoded["quality"]
                 current[verdict] += 1
                 change = f"{row['quality']} -> {verdict}"

@@ -7,6 +7,7 @@
     <link rel="icon" href="/static/icons/audio-waveform.svg" />
     <link rel="stylesheet" href="/static/app.css" />
     <link rel="stylesheet" href="/static/console.css" />
+    <link rel="stylesheet" href="/static/viewfinder.css" />
     <script type="module" src="/static/app.js"></script>
   </head>
   <body data-layout="mixed">
@@ -18,6 +19,9 @@
       <nav aria-label="Workspace">
         <button data-page="monitor" class="selected">
           <i data-icon="activity"></i>Network monitor
+        </button>
+        <button data-page="viewfinder" title="Viewfinder">
+          <i data-icon="scan-line"></i>Viewfinder
         </button>
         <button data-page="diagnostics">
           <i data-icon="chart-no-axes-combined"></i>Diagnostics
@@ -273,6 +277,42 @@
               </div>
             </section>
           </div>
+        </section>
+        <section id="viewfinder" hidden aria-label="Viewfinder">
+          <div class="vf-bar">
+            <nav class="vf-tabs" aria-label="Viewfinder sections">
+              <a href="#viewfinder/history" data-section="history"><i data-icon="history"></i>History</a>
+              <a href="#viewfinder/pinned" data-section="pinned"><i data-icon="pin"></i>Pinned frames</a>
+            </nav>
+            <button id="vf-refresh" type="button" class="icon" title="Refresh frames" aria-label="Refresh frames"><i data-icon="refresh-cw"></i></button>
+          </div>
+          <form id="vf-filters">
+            <label>Layer<select name="layer" aria-label="Archive layer">
+              <option value="">All layers</option><option value="tn4">tN4 bus</option><option value="trpc">tRPC</option>
+              <option value="host">Host</option><option value="tpck">TPCK</option><option value="error">Diagnostics</option><option value="system">System</option>
+            </select></label>
+            <label>Decode status<select name="quality" aria-label="Captured decode status">
+              <option value="">All statuses</option><option value="good">Decoded</option><option value="partial">Partial</option>
+              <option value="error">Invalid</option><option value="info">Informational</option>
+            </select></label>
+            <label>Bus<select name="port"><option value="">All buses</option></select></label>
+            <label>From<input type="datetime-local" name="start_at" /></label>
+            <label>Until<input type="datetime-local" name="end_at" /></label>
+          </form>
+          <div class="vf-list table-scroll" tabindex="0" role="region" aria-label="Frame records">
+            <table><thead><tr>
+              <th scope="col">Frame</th><th scope="col">Captured</th><th scope="col">Layer / bus</th>
+              <th scope="col">I/O</th><th scope="col">Message</th><th scope="col">At capture</th>
+              <th scope="col" id="vf-note-head" hidden>Agent note</th>
+            </tr></thead><tbody id="vf-rows"></tbody></table>
+          </div>
+          <div class="vf-pager"><span id="vf-status" role="status"></span>
+            <div id="vf-paging">
+              <button type="button" id="vf-newer" class="icon" aria-label="Newer records" title="Newer records" disabled><i data-icon="chevron-left"></i></button>
+              <button type="button" id="vf-older" class="icon" aria-label="Older records" title="Older records" disabled><i data-icon="chevron-right"></i></button>
+            </div>
+          </div>
+          <section id="vf-detail" aria-label="Decoded frame" hidden></section>
         </section>
         <section id="diagnostics" hidden>
           <div class="section-head"><h2>Gateway status</h2></div>

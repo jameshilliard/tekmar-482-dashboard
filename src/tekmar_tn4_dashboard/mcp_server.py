@@ -1,4 +1,4 @@
-"""Read-only MCP tools over the dashboard's existing gateway observations."""
+"""Gateway-passive MCP diagnostics and local presentation tools."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 from starlette.datastructures import Headers
@@ -18,10 +19,26 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .archive_tools import archive_tools
 from .feed import Feed, Row
-from .history import TIMELINE_MINUTES, TraceLayer, TraceQuery
+from .frame_pins import FramePins
+from .history import TIMELINE_MINUTES, TraceQuery
+from .mcp_schema import (
+    EndTime,
+    IncludeHex,
+    IncludeLayout,
+    Layer,
+    MessageId,
+    PageSize,
+    Port,
+    Quality,
+    StartTime,
+)
+from .viewfinder import viewfinder_tools
 
 _READ_ONLY = ToolAnnotations(
-    read_only_hint=True, destructive_hint=False, open_world_hint=False
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
 )
 _DEVICE_SUMMARY = (
     "key",
@@ -48,25 +65,32 @@ _REQUEST_SECONDS = 15
 MCP_BODY_LIMIT = 16 * 1024
 MCP_PATH = "/mcp"
 
-type Port = Annotated[
-    int, Field(ge=0, le=4, description="Physical gateway input 0 through 4")
-]
-type Seq = Annotated[int, Field(ge=0)]
-type PageSize = Annotated[int, Field(ge=1, le=64)]
-type DeviceKey = Annotated[
+DeviceKey = Annotated[
     str,
     Field(
         pattern=r"^(?:[0-4]:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}|[tT][hH][aA]:[0-9]{1,5})$",
         description="Native port:SS:NN (hex subnet/node) or tha:decimal address",
     ),
 ]
-type UnixTime = Annotated[float, Field(ge=0, allow_inf_nan=False)]
-type Direction = Literal[
-    "rx", "tx", "rx_invalid", "host_tx", "host_rx", "report", "gap", "info", "result"
+Direction = Annotated[
+    Literal[
+        "rx",
+        "tx",
+        "rx_invalid",
+        "host_tx",
+        "host_rx",
+        "report",
+        "gap",
+        "info",
+        "result",
+    ],
+    Field(
+        description="rx/tx are received/transmitted by the gateway on tN4; host_tx/host_rx are relative to the serial host."
+    ),
 ]
 
 
-def diagnostics_server(feed: Feed) -> MCPServer:
+def diagnostics_server(feed: Feed, pins: FramePins | None = None) -> MCPServer:
     mcp = MCPServer(
         "tekmarshark",
         log_level="WARNING",
@@ -75,16 +99,26 @@ def diagnostics_server(feed: Feed) -> MCPServer:
             "locate the interval with bus_timeline, then use trace_search and trace_frame. "
             "Times marked at are Unix seconds; gateway_ms is wrapping firmware uptime. "
             "Reported traffic describes captured evidence, not everything on the bus. "
+            "Use layer=tn4 to count bus observations without counting host envelopes a second time. "
+            "A link ACK is not application acceptance. "
             "Check retention, capture gaps, and connection state before concluding "
             "that a port or device was silent. For historical parser testing use "
             "archive_search, archive_frame and archive_coverage with a fixed through_id. "
-            "Tools never send frames or change settings."
+            "For device identity use list_devices then device_state; use gateway_errors for lifetime totals. "
+            "Never substitute an in-memory seq for an archive ID. For a visual finding "
+            "inspect archive_frame(include_layout=true), then viewfinder_pin with archive_id, frame_id, "
+            "a factual note and optionally a zero-based physical wire byte. Give the user the returned path on this dashboard. "
+            "Only pin tools edit presentation data; tools never send frames or change device settings."
         ),
     )
 
-    @mcp.tool(annotations=_READ_ONLY)
+    @mcp.tool(title="Check gateway and recording status", annotations=_READ_ONLY)
     async def network_status() -> Row:
-        """Get capture coverage, gateway mode, observed port activity and current availability."""
+        """Start here: check gateway connection, trace coverage, ports and frame_log health.
+
+        archive_only has no live gateway. Check recorder drops/errors and retained
+        time bounds before interpreting missing traffic; use bus_timeline for gaps.
+        """
         keys = (
             "connection",
             "mode",
@@ -116,12 +150,26 @@ def diagnostics_server(feed: Feed) -> MCPServer:
             else {"enabled": False},
         }
 
-    @mcp.tool(annotations=_READ_ONLY)
+    @mcp.tool(title="Locate bus activity and capture gaps", annotations=_READ_ONLY)
     async def bus_timeline(
-        minutes: Annotated[int, Field(ge=1, le=TIMELINE_MINUTES)] = 30,
+        minutes: Annotated[
+            int,
+            Field(
+                ge=1,
+                le=TIMELINE_MINUTES,
+                description="Look-back interval in minutes, ending now or at end_at.",
+            ),
+        ] = 30,
         port: Port | None = None,
-        max_buckets: Annotated[int, Field(ge=1, le=60)] = 12,
-        end_at: UnixTime | None = None,
+        max_buckets: Annotated[
+            int,
+            Field(
+                ge=1,
+                le=60,
+                description="Maximum summary buckets; smaller values give a coarser timeline.",
+            ),
+        ] = 12,
+        end_at: EndTime | None = None,
     ) -> Row:
         """Summarize recent RX, TX outcomes, invalid frames, error reports and capture loss.
 
@@ -133,21 +181,38 @@ def diagnostics_server(feed: Feed) -> MCPServer:
         """
         return feed.history.timeline(minutes, port, max_buckets, end_at=end_at)
 
-    @mcp.tool(annotations=_READ_ONLY)
+    @mcp.tool(title="Search the live trace buffer", annotations=_READ_ONLY)
     async def trace_search(
         port: Port | None = None,
-        layer: TraceLayer | None = None,
+        layer: Layer | None = None,
         direction: Direction | None = None,
         device: DeviceKey | None = None,
-        message_id: Annotated[int, Field(ge=0, le=1023)] | None = None,
-        name: Annotated[str, Field(max_length=100)] | None = None,
-        quality: Literal["good", "partial", "error", "info"] | None = None,
-        start_at: UnixTime | None = None,
-        end_at: UnixTime | None = None,
-        before_seq: Seq | None = None,
-        after_seq: Seq | None = None,
+        message_id: MessageId | None = None,
+        name: Annotated[
+            str, Field(max_length=100, description="Exact event or tRPC method name.")
+        ]
+        | None = None,
+        quality: Quality | None = None,
+        start_at: StartTime | None = None,
+        end_at: EndTime | None = None,
+        before_seq: Annotated[
+            int,
+            Field(
+                ge=0,
+                description="Exclusive live cursor for earlier records; mutually exclusive with after_seq.",
+            ),
+        ]
+        | None = None,
+        after_seq: Annotated[
+            int,
+            Field(
+                ge=0,
+                description="Exclusive live cursor for later records; mutually exclusive with before_seq.",
+            ),
+        ]
+        | None = None,
         limit: PageSize = 20,
-        include_hex: bool = False,
+        include_hex: IncludeHex = False,
     ) -> Row:
         """Page through captured tN4, tRPC and gateway events with optional exact filters.
 
@@ -161,9 +226,9 @@ def diagnostics_server(feed: Feed) -> MCPServer:
         trace_frame for decoded fields. Payload hex is omitted unless requested.
         """
         if before_seq is not None and after_seq is not None:
-            raise ValueError("Choose before_seq or after_seq, not both")
+            raise ToolError("Choose before_seq or after_seq, not both")
         if start_at is not None and end_at is not None and start_at >= end_at:
-            raise ValueError("start_at must be earlier than end_at")
+            raise ToolError("start_at must be earlier than end_at")
         query = TraceQuery(
             port=port,
             layer=layer,
@@ -184,8 +249,17 @@ def diagnostics_server(feed: Feed) -> MCPServer:
             include_hex=include_hex,
         )
 
-    @mcp.tool(annotations=_READ_ONLY)
-    async def trace_frame(seq: Seq, include_layout: bool = False) -> Row:
+    @mcp.tool(title="Inspect a live trace record", annotations=_READ_ONLY)
+    async def trace_frame(
+        seq: Annotated[
+            int,
+            Field(
+                ge=0,
+                description="Live sequence from trace_search; resets on server restart.",
+            ),
+        ],
+        include_layout: IncludeLayout = False,
+    ) -> Row:
         """Inspect one record, including decoded fields, endpoints and captured hex.
 
         Wire bytes are reconstructed from accepted TPCK packets. Set include_layout
@@ -210,7 +284,7 @@ def diagnostics_server(feed: Feed) -> MCPServer:
             if not key.startswith("tha:") or peer["address"] not in feed.inventory:
                 yield peer
 
-    @mcp.tool(annotations=_READ_ONLY)
+    @mcp.tool(title="List observed devices and bus sources", annotations=_READ_ONLY)
     async def list_devices(
         port: Port | None = None,
         after_key: DeviceKey | None = None,
@@ -240,13 +314,23 @@ def diagnostics_server(feed: Feed) -> MCPServer:
             ],
         }
 
-    @mcp.tool(annotations=_READ_ONLY)
+    @mcp.tool(title="Inspect one device's cached state", annotations=_READ_ONLY)
     async def device_state(
         key: DeviceKey,
-        section: Literal[
-            "summary", "identity", "readings", "configuration", "diagnostics"
+        section: Annotated[
+            Literal["summary", "identity", "readings", "configuration", "diagnostics"],
+            Field(
+                description="Select one section; readings and configuration have paginated native maps."
+            ),
         ] = "summary",
-        after_report: Annotated[str, Field(max_length=80)] | None = None,
+        after_report: Annotated[
+            str,
+            Field(
+                max_length=80,
+                description="Exclusive report or block key from next_after_report; retain the same device and section.",
+            ),
+        ]
+        | None = None,
         limit: PageSize = 16,
     ) -> Row:
         """Inspect cached state for a device key; no gateway or device reads are issued.
@@ -278,9 +362,16 @@ def diagnostics_server(feed: Feed) -> MCPServer:
             "next_after_report": cursor,
         }
 
-    @mcp.tool(annotations=_READ_ONLY)
+    @mcp.tool(title="Inspect cached gateway error counters", annotations=_READ_ONLY)
     async def gateway_errors(
-        port: Port | None = None, nonzero_only: bool = True, limit: PageSize = 32
+        port: Port | None = None,
+        nonzero_only: Annotated[
+            bool,
+            Field(
+                description="Omit zero counters unless inspecting the full set of cached reasons."
+            ),
+        ] = True,
+        limit: PageSize = 32,
     ) -> Row:
         """Get cached firmware lifetime error totals, highest counts first.
 
@@ -301,6 +392,7 @@ def diagnostics_server(feed: Feed) -> MCPServer:
         }
 
     archive_tools(mcp, feed, _READ_ONLY)
+    viewfinder_tools(mcp, pins, _READ_ONLY)
     return mcp
 
 

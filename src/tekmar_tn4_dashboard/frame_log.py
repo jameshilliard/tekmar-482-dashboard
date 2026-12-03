@@ -6,8 +6,6 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -15,7 +13,9 @@ from uuid import uuid4
 
 import aiosqlite
 
-type Row = dict[str, Any]
+from .database import reserve_private_file, transaction
+
+Row = dict[str, Any]
 
 DEFAULT_RECORDS = 250_000
 _QUEUE = 2048
@@ -32,17 +32,6 @@ def _port_mask(row: Row) -> int:
     if row["direction"] == "gap":
         ports = row.get("fields", {}).get("ports", ports)
     return sum(1 << port for port in ports)
-
-
-@asynccontextmanager
-async def _transaction(db: aiosqlite.Connection) -> AsyncIterator[None]:
-    await db.execute("BEGIN")
-    try:
-        yield
-        await db.commit()
-    except BaseException:
-        await db.rollback()
-        raise
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +56,7 @@ class FrameLog:
         self.read_only = read_only
         self.max_records = max_records
         self.run_id = uuid4().hex
+        self.archive_id = ""
         self.queue: asyncio.Queue[Row | None] = asyncio.Queue(_QUEUE)
         self.task: asyncio.Task[None] | None = None
         self.dropped = self.written = self._pending_loss = 0
@@ -75,15 +65,8 @@ class FrameLog:
     def _reader(self) -> aiosqlite.Connection:
         return aiosqlite.connect(self.path.as_uri() + "?mode=ro", uri=True)
 
-    def _reserve_file(self) -> None:
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        try:
-            self.path.touch(mode=0o600, exist_ok=False)
-        except FileExistsError:
-            pass
-
     @staticmethod
-    async def _prepare(db: aiosqlite.Connection, *, writable: bool) -> None:
+    async def _prepare(db: aiosqlite.Connection, *, writable: bool) -> str:
         ((app_id,),) = await db.execute_fetchall("PRAGMA application_id")
         ((version,),) = await db.execute_fetchall("PRAGMA user_version")
         if (
@@ -92,7 +75,7 @@ class FrameLog:
             and not await db.execute_fetchall("SELECT 1 FROM sqlite_master LIMIT 1")
         ):
             await db.execute("PRAGMA auto_vacuum=FULL")
-            async with _transaction(db):
+            async with transaction(db):
                 await db.execute(f"PRAGMA application_id={_APP_ID}")
                 await db.execute(f"PRAGMA user_version={_VERSION}")
                 await db.execute("CREATE TABLE archive(identity TEXT NOT NULL)")
@@ -110,6 +93,8 @@ class FrameLog:
         await FrameLog._ensure_full_vacuum(db, writable=writable)
         if writable:
             await db.execute_fetchall("PRAGMA journal_mode=WAL")
+        ((identity,),) = await db.execute_fetchall("SELECT identity FROM archive")
+        return str(identity)
 
     @staticmethod
     async def _ensure_full_vacuum(db: aiosqlite.Connection, *, writable: bool) -> None:
@@ -133,12 +118,12 @@ class FrameLog:
     async def __aenter__(self) -> FrameLog:
         if self.read_only:
             async with self._reader() as db:
-                await self._prepare(db, writable=False)
+                self.archive_id = await self._prepare(db, writable=False)
         else:
-            await asyncio.to_thread(self._reserve_file)
+            await asyncio.to_thread(reserve_private_file, self.path)
             db = await aiosqlite.connect(self.path)
             try:
-                await self._prepare(db, writable=True)
+                self.archive_id = await self._prepare(db, writable=True)
             except BaseException:
                 await db.close()
                 raise
@@ -155,6 +140,8 @@ class FrameLog:
         return {
             "enabled": True,
             "read_only": self.read_only,
+            "archive_id": self.archive_id,
+            "run_id": None if self.read_only else self.run_id,
             "retention_records": None if self.read_only else self.max_records,
             "queued": self.queue.qsize(),
             "written_this_run": self.written,
@@ -184,7 +171,7 @@ class FrameLog:
             self.dropped += 1
 
     async def _insert(self, db: aiosqlite.Connection, batch: list[Row]) -> None:
-        async with _transaction(db):
+        async with transaction(db):
             await db.executemany(
                 "INSERT INTO frames(at,layer,port,port_mask,message_id,quality,record) VALUES(?,?,?,?,?,?,?)",
                 (
@@ -250,7 +237,22 @@ class FrameLog:
         finally:
             await db.close()
 
-    async def page(self, query: FrameRange, limit: int) -> Row:
+    async def record(self, frame_id: int) -> Row | None:
+        page = await self.page(FrameRange(after_id=frame_id - 1), 1)
+        if page["archive_id"] != self.archive_id:
+            raise ValueError("The frame archive changed; reopen it before continuing")
+        if page["records"] and (row := page["records"][0])["id"] == frame_id:
+            return dict(row)
+        return None
+
+    async def page(
+        self,
+        query: FrameRange,
+        limit: int,
+        *,
+        newest_first: bool = False,
+        before_id: int | None = None,
+    ) -> Row:
         if (
             query.start_at is not None
             and query.end_at is not None
@@ -268,6 +270,9 @@ class FrameLog:
                 raise ValueError("through_id is beyond the committed log")
             where = ["id > ?", "id <= ?"]
             args: list[object] = [query.after_id, through]
+            if before_id is not None:
+                where.append("id < ?")
+                args.append(before_id)
             if query.port is not None:
                 where.append("(port = ? OR (port_mask & ?) != 0)")
                 args.extend((query.port, 1 << query.port))
@@ -285,7 +290,11 @@ class FrameLog:
                 await db.execute_fetchall(
                     "SELECT id,record FROM frames WHERE "
                     + " AND ".join(where)
-                    + " ORDER BY id LIMIT ?",
+                    + (
+                        " ORDER BY id DESC LIMIT ?"
+                        if newest_first
+                        else " ORDER BY id LIMIT ?"
+                    ),
                     [*args, limit + 1],
                 )
             )
@@ -300,6 +309,8 @@ class FrameLog:
             "latest_id": last,
             "through_id": through,
             "retention_truncated": first is not None and query.after_id < first - 1,
-            "next_after_id": records[-1]["id"] if len(rows) > limit else None,
+            ("next_before_id" if newest_first else "next_after_id"): records[-1]["id"]
+            if len(rows) > limit
+            else None,
             "records": records,
         }

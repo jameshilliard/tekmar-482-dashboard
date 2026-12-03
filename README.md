@@ -149,6 +149,9 @@ settings, or update firmware.
 | `archive_search` | Find durable frame IDs by capture time, port, layer, native message or original verdict. |
 | `archive_frame` | Inspect one archived frame's raw bytes and compare the original fields to a fresh decode. |
 | `archive_coverage` | Replay a fixed range with the installed parser. Returns verdict counts, transitions and example frame IDs. |
+| `viewfinder_pin` | Present an archived frame to the user with a plain-text note and optional highlighted wire byte. Returns a shareable dashboard path. |
+| `viewfinder_pins` / `viewfinder_frame` | List annotated pins, then inspect a saved copy even after its original frame expires. |
+| `viewfinder_unpin` | Remove one shared note and pinned copy without changing the capture. |
 
 Start with `network_status`. Use `bus_timeline` to locate a spike. To zoom into
 an older interval, narrow `minutes` and set `end_at`. Pass the bucket's
@@ -166,7 +169,8 @@ Capture loss and history eviction are reported separately.
 MCP is enabled by default. Use `--no-mcp` to disable the endpoint or
 `--mcp-key-file PATH` to require a separate diagnostics bearer key. Clients
 send that key via `Authorization: Bearer <key>`; it does not grant operator
-access. Use any hostname or IP address that reaches the dashboard, including
+access. Agents with MCP access can edit shared pins, not device settings.
+Notes and pinned frames are visible to dashboard viewers. Use any hostname or IP address that reaches the dashboard, including
 a VPN alias. MCP does not resolve or allowlist hostnames. When a client
 sends an Origin, it must match the requested scheme, host and port. Keep
 this service on a trusted network or configure a diagnostics key.
@@ -194,6 +198,26 @@ Check `network_status.frame_log`
 for queue depth, write failures and drops this run. Gateway, host and recorder
 gaps remain distinguishable. A sudden process or power loss can lose the
 uncommitted batch. Captures contain device traffic: keep them private.
+
+### Viewfinder
+
+Open **Viewfinder → History** to browse newest-first by layer, captured decode
+status, bus, or local date/time. Pages stay at a fixed capture watermark until
+you refresh or change a filter. Select a row to inspect its original wire bytes
+with the current decoder. Capture gaps are records, not invalid packets.
+
+To show a finding to someone, call `archive_search`, then `viewfinder_pin`
+with the returned `archive_id`, the record's `id` as `frame_id`, and a
+`note`. Optionally set `wire_offset` to a zero-based byte in
+`captured.wire_hex`, **including** framing and escapes. The returned `url` is
+relative to the dashboard and opens the annotated diagram directly.
+**Viewfinder → Pinned frames** updates when an agent adds, edits or removes a pin.
+
+Pins are private presentation copies, kept separately under
+`$XDG_STATE_HOME/tekmarshark/pins` (default: `~/.local/state/tekmarshark/pins`).
+Up to 64 frames per archive survive restarts and capture eviction. Pin again
+to replace a note or highlight. Unpinning deletes only the presentation copy.
+Offline browsing and pinning never modify the source capture.
 
 For a repeatable parser test:
 

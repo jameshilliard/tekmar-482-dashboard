@@ -42,9 +42,11 @@ from tekmar_tn4.trpc import method_spec
 from .compat import Compatibility
 from .feed import Feed
 from .frame_log import FrameLog
+from .frame_pins import FramePins
 from .gateway import Gateway
 from .mcp_server import MCP_BODY_LIMIT, MCP_PATH, McpAccess, diagnostics_server
 from .operations import catalog
+from .viewfinder import viewfinder_routes
 
 
 class Operation(BaseModel):
@@ -107,7 +109,8 @@ def create_app(
             raise HTTPException(409, "No live gateway configured")
         return gateway
 
-    mcp = diagnostics_server(feed) if mcp_enabled else None
+    pins = FramePins(frame_log, feed.wake) if frame_log is not None else None
+    mcp = diagnostics_server(feed, pins) if mcp_enabled else None
     mcp_http = (
         mcp.streamable_http_app(
             streamable_http_path=MCP_PATH,
@@ -150,6 +153,7 @@ def create_app(
         redoc_url=None,
     )
     assets = Path(__file__).parent / "static"
+    app.include_router(viewfinder_routes(pins))
     if mcp_http is not None:
         app.router.routes.append(
             Route(
@@ -216,6 +220,7 @@ def create_app(
     async def commands() -> dict[str, Any]:
         return {
             "live": gateway is not None,
+            "archive": frame_log is not None,
             "commands": catalog(gateway.vendor) if gateway is not None else [],
             "methods": [m.name for m in TrpcMethod],
             "method_fields": {
@@ -359,6 +364,7 @@ def create_app(
             while True:
                 update = feed.snapshot(cursor)
                 update["clients"] = clients.snapshot()
+                update["pins_revision"] = pins.revision if pins is not None else None
                 cursor = update["seq"]
                 ready = feed.changed
                 await ws.send_json(update)

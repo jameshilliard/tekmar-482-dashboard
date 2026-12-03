@@ -50,7 +50,7 @@ def main() -> None:
         "--frame-log",
         type=Path,
         metavar="FILE",
-        help="read this archive over MCP; also append captured frames when a gateway is connected",
+        help="browse this archive in Viewfinder and MCP; append frames when a gateway is connected",
     )
     parser.add_argument(
         "--frame-log-records",
@@ -89,7 +89,7 @@ def main() -> None:
         "--mcp",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="serve read-only agent diagnostics at /mcp (default on)",
+        help="serve passive gateway diagnostics and Viewfinder annotations at /mcp (default on)",
     )
     parser.add_argument(
         "--mcp-key-file",

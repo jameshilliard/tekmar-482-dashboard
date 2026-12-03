@@ -10,6 +10,7 @@ import {
 } from "./endpoints.js";
 import { ClientInspector } from "./client-trace.js";
 import { wireDiagram } from "./wire.js";
+import { Viewfinder } from "./viewfinder.js";
 const $ = (q, root = document) => root.querySelector(q);
 const $$ = (q, root = document) => [...root.querySelectorAll(q)];
 const el = (tag, text, cls) => {
@@ -94,20 +95,29 @@ const rows = (body, data, empty, width, cells, click) => {
   }
   body.replaceChildren(out);
 };
+const viewfinder = new Viewfinder();
 function setPage(which) {
+  if (which === "viewfinder") {
+    if (!Viewfinder.linked()) history.replaceState(null, "", "#viewfinder/history");
+    viewfinder.open();
+  } else if (page === "viewfinder") {
+    viewfinder.close();
+    if (Viewfinder.linked()) history.replaceState(null, "", location.pathname + location.search);
+  }
   page = which;
   $("#traffic-totals").replaceChildren(
     ...(which === "diagnostics" && catalog.live !== false
       ? [trafficPanel(null, (key) => traceTabs.devices.name(key))]
       : []),
   );
-  for (const id of ["monitor", "operations", "diagnostics", "clients"])
+  for (const id of ["monitor", "operations", "diagnostics", "clients", "viewfinder"])
     $("#" + id).hidden = id !== which;
   $$("[data-page]").forEach((b) =>
     b.classList.toggle("selected", b.dataset.page === which),
   );
   $("#title").textContent = $("#crumb").textContent = {
     monitor: "Network monitor",
+    viewfinder: "Viewfinder",
     diagnostics: "Diagnostics",
     clients: "Clients",
     operations: "Operations",
@@ -134,6 +144,10 @@ function selectOperation(op) {
   );
 }
 $$("[data-page]").forEach((b) => (b.onclick = () => setPage(b.dataset.page)));
+window.addEventListener("hashchange", () => {
+  if (Viewfinder.linked()) setPage("viewfinder");
+  else if (page === "viewfinder") setPage("monitor");
+});
 $$("button[data-view]").forEach(
   (b) => (b.onclick = () => setView(b.dataset.view)),
 );
@@ -918,6 +932,8 @@ function connect() {
   };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
+    viewfinder.pinRevision(m.pins_revision);
+    viewfinder.ports(m.ports.length ? m.ports.map(p => p.port) : [0, 1, 2, 3, 4]);
     const events = (m.type === "snapshot" ? [] : state.events)
       .concat(m.events)
       .slice(-1200);
@@ -1174,9 +1190,10 @@ async function init() {
   try {
     const res = await fetch("/api/catalog");
     catalog = await res.json();
+    if (Viewfinder.linked()) setPage("viewfinder");
     if (catalog.live === false) {
       for (const el of $$("#operator, [data-page=operations], #monitor-config")) el.hidden = true;
-      setPage("diagnostics");
+      if (!Viewfinder.linked()) setPage(catalog.archive ? "viewfinder" : "diagnostics");
       return;
     }
     if (!catalog.locked) {

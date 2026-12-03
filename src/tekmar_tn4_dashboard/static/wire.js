@@ -31,7 +31,7 @@ function octets(event) {
   return model;
 }
 
-export function wireDiagram(event, inspect = false, columns = null) {
+export function wireDiagram(event, inspect = false, columns = null, wireOffset = null) {
   const root = element("div", "wire-view" + (inspect ? " inspecting" : ""));
   const tree = element("div", "frame-diagram");
   tree.setAttribute("role", "group");
@@ -140,11 +140,11 @@ export function wireDiagram(event, inspect = false, columns = null) {
   }
   tree.append(...event.layout.map(draw));
   root.append(tree);
-  if (inspect) enableSelection(root, tree, event.wire_format || "TPCK");
+  if (inspect) enableSelection(root, tree, event.wire_format || "TPCK", wireOffset);
   return root;
 }
 
-function enableSelection(root, tree, envelope) {
+function enableSelection(root, tree, envelope, wireOffset) {
   const fields = [...tree.querySelectorAll(".wire-field")];
   if (!fields.length) return;
   const status = element("output", "wire-selection");
@@ -224,5 +224,9 @@ function enableSelection(root, tree, envelope) {
     }
   });
   root.append(status);
-  select(fields[0], null);
+  const marked = Number.isInteger(wireOffset)
+    ? tree.querySelector('.wire-byte[data-offset="' + offset(wireOffset) + '"]')
+    : null;
+  if (marked) marked.dataset.annotated = "true";
+  select(marked?.closest(".wire-field") || fields[0], null);
 }
