@@ -292,7 +292,10 @@ def check(page: Page, url: str, screenshots: Path | None) -> None:
     modal.get_by_role("button", name="Close details").click()
     assert not card.get_by_role("heading", name="Raw setting values").count()
     card.locator(".instrument").click()
-    modal.get_by_role("button", name="Gateway settings", exact=True).click()
+    expect(
+        modal.get_by_role("button", name="Configuration", exact=True)
+    ).to_have_attribute("aria-pressed", "true")
+    modal.get_by_role("heading", name="Gateway settings", exact=True).wait_for()
     modal.get_by_role("heading", name="Metadata", exact=True).wait_for()
     table = modal.locator(".parameters:visible").first
     aligned = table.locator("th[scope=row] + td").evaluate_all(

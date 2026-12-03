@@ -544,6 +544,47 @@ function deviceSections(groups) {
   }
   return root;
 }
+function configurationViews(d, native) {
+  const blocks = native.map(blockSection);
+  const editor = d.controls.length ? [settingForm(d)] : [];
+  const gateway = el("section", null, "gateway-settings");
+  const settings = d.settings || {};
+  gateway.setAttribute("aria-label", "Gateway settings");
+  gateway.append(
+    el("h3", "Gateway settings"),
+    Object.keys(settings).length
+      ? facts(settings)
+      : el("p", "No gateway settings reported.", "meta"),
+  );
+  if (d.setback_events != null)
+    gateway.append(facts({ setback_events: d.setback_events }));
+  for (const [label, values] of [
+    ["Capabilities", d.capabilities],
+    ["Metadata", d.metadata],
+    ["Raw gateway values", d.raw_settings],
+  ]) {
+    if (Object.keys(values || {}).length)
+      gateway.append(el("h3", label), facts(values));
+  }
+  if (d.family !== "thermostat") {
+    return [
+      ["Blocks", blocks],
+      ["Gateway settings", [...editor, gateway]],
+    ];
+  }
+
+  const config = el("div", null, "thermostat-config");
+  config.append(...editor);
+  if (blocks.length) {
+    const sources = el("div", null, "thermostat-blocks");
+    sources.append(...blocks);
+    config.append(sources);
+  } else {
+    config.append(el("p", "No native route observed for this thermostat.", "meta"));
+  }
+  config.append(gateway);
+  return [["Configuration", [config]]];
+}
 async function deviceDetails(address) {
   try {
     const resp = await fetch("/api/devices/" + address);
@@ -560,7 +601,6 @@ async function deviceDetails(address) {
       instrument(d),
       identity,
     );
-    const config = d.settings || {};
     const filter = btn("", () => {
         $("#detail").close();
         traceTabs.inventory(shown.devices, shown.peers);
@@ -572,23 +612,13 @@ async function deviceDetails(address) {
     filter.title = filter.ariaLabel = "Filter device trace";
     filter.append(icon("activity"));
     intro.append(filter);
-    const body = [intro];
-    const gateway = [el("h3", "Gateway settings"),
-      Object.keys(config).length ? facts(config) : el("p", "No gateway settings reported.", "meta")];
-    if (d.controls.length) gateway.unshift(settingForm(d));
-    if (d.setback_events != null) gateway.push(facts({setback_events: d.setback_events}));
-    if (Object.keys(d.capabilities || {}).length) gateway.push(el("h3", "Capabilities"), facts(d.capabilities));
-    if (Object.keys(d.metadata || {}).length) gateway.push(el("h3", "Metadata"), facts(d.metadata));
-    if (Object.keys(d.raw_settings || {}).length) gateway.push(el("h3", "Raw gateway values"), facts(d.raw_settings));
-    // The peer list can contain an identified native route before tHA has its model.
-    body.push(deviceSections([
-      ["Blocks", native.map(blockSection)],
-      ["Gateway settings", gateway],
+    const sections = deviceSections([
+      ...configurationViews(d, native),
       ["Traffic", native.map((p) => trafficPanel(p))],
-    ]));
+    ]);
     openDetail(
       (d.model ? "tekmar " + d.model : "Device") + " · " + d.address,
-      body,
+      [intro, sections],
     );
   } catch (err) {
     showResult(err.message);

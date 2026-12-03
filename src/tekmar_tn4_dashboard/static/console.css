@@ -174,6 +174,16 @@
 #detail .device-intro:has(.device-identity) { display: flex; align-items: center; gap: 12px; }
 .device-identity .mono { font-size: .8rem; color: var(--muted); }
 #detail:has(.device-sections):has(.block-inspector) { max-width: min(74rem, 96vw); }
+#detail:has(.thermostat-config):has(.block-inspector) { max-width: min(85rem, 96vw); }
+.thermostat-config > .work-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; padding: 8px 0; }
+.thermostat-config > .work-form > .formrow { display: contents; }
+.thermostat-config > .work-form button { margin-top: 0; }
+.thermostat-config .gateway-settings > h3:first-child { margin: 8px 0; }
+@media (min-width: 60rem) {
+  .thermostat-config:has(> .thermostat-blocks) { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 0 16px; align-items: start; }
+  .thermostat-config > .work-form { grid-column: 1 / -1; }
+  .thermostat-blocks + .gateway-settings { padding-inline-start: 16px; border-inline-start: 1px solid var(--line); }
+}
 .device-switch { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin-top: 10px; }
 .device-switch button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 6px 10px; background: transparent; }
 .device-switch button[aria-pressed="true"] { color: var(--green); border-color: currentColor; font-weight: 650; }

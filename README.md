@@ -111,13 +111,14 @@ Extended Raw labels the gateway's own on-bus echo as TX. It is not a
 device reply and cannot create a peer or update its settings.
 Click an endpoint or use **End device** to filter by a source or explicit
 destination. A bus-wide broadcast is not attributed to individual devices.
-Open a device icon for its observed native blocks, gateway settings and controls.
-The Blocks tab shows every reported block and indexed instance together, with
-each field decoded directly under its payload bytes. Unmapped bytes remain
-visible in amber; the trace inspector shows the complete frame. Opening the
-dialog is passive. On a custom gateway in Normal mode, **Refresh blocks**
-starts a read immediately without confirmation. It reads that route's identity, model
-candidates and previously observed blocks while tracing continues. The progress
+Open a thermostat icon for **Configuration**, which shows native blocks alongside
+gateway settings and controls. Other inventory devices keep separate views.
+Each reported block and indexed instance shows the decoded fields under their
+payload bytes. Unmapped bytes are amber; the trace inspector shows the full frame.
+
+Opening the dialog is passive. On a custom gateway in Normal mode, **Refresh
+blocks** immediately reads the route's identity, model candidates and previously
+observed blocks without confirmation while tracing continues. The progress
 bar counts completed reads, not elapsed time. An empty mask is a reply; a
 missing reply leaves the last sample visible and marked as such.
 When serving the UI under a DNS alias, set `--operator-host NAME` (or

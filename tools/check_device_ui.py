@@ -46,7 +46,7 @@ def main() -> None:
     args = parser.parse_args()
     with sync_playwright() as playwright, TemporaryDirectory() as temp:
         browser = playwright.chromium.launch()
-        for width, height in ((1440, 900), (390, 844)):
+        for width, height in ((1440, 900), (1024, 768), (390, 844)):
             gateway = Gateway(GatewayEndpoint.tcp("192.0.2.1", 3001))
             feed = gateway.feed
             feed.status.update(
@@ -79,13 +79,44 @@ def main() -> None:
                 "port": 1,
                 "model": "530",
                 "family": "thermostat",
-                "settings": {},
-                "controls": [],
-                "metadata": {},
-                "capabilities": {},
+                "settings": {
+                    "mode_setting": {"name": "heat"},
+                    "heat_setpoints": {"current": {"celsius": 20, "fahrenheit": 68}},
+                },
+                "controls": ["heat", "mode"],
+                "owner": "sample-owner",
+                "metadata": {"type_code": 1},
+                "capabilities": {"heat_setpoint": True},
+                "raw_settings": {"mode_setting": 1},
                 "software_version": "J1000A",
                 "temperature_f": 68,
                 "setback_events": 2,
+            }
+            gateway_only = address + 1
+            feed.inventory[gateway_only] = {
+                **feed.inventory[address],
+                "key": f"tha:{gateway_only}",
+                "address": gateway_only,
+                "controls": [],
+                "owner": "second-owner",
+            }
+            other = NativeAddress(path.subnet, path.node + 1)
+            other_address = other.tha_address(1)
+            assert other_address is not None
+            other_report = NativeFrame(
+                1,
+                1,
+                NativeMessage(0x2E7, other, bytes.fromhex("000007 563412")).to_bytes(),
+            )
+            feed.observe(other_report, other_report.decoded)
+            feed.inventory[other_address] = {
+                "key": f"tha:{other_address}",
+                "address": other_address,
+                "port": 1,
+                "model": "161",
+                "family": "setpoint",
+                "controls": [],
+                "settings": {},
             }
             release = threading.Event()
             calls = []
@@ -95,6 +126,7 @@ def main() -> None:
                 patch.object(
                     gateway.inventory, "refresh", new_callable=AsyncMock
                 ) as inventory,
+                patch.object(gateway.inventory, "set", new_callable=AsyncMock) as write,
                 patch(
                     "tekmar_tn4_dashboard.gateway.BridgeManagement", autospec=True
                 ) as manager,
@@ -119,7 +151,23 @@ def main() -> None:
                     page.goto(url)
                     page.locator(f'[data-device="tha:{address}"] button').first.click()
                     modal = page.locator("#detail")
-                    rows = modal.locator(".block-entry")
+                    expect(modal.locator(".device-switch button")).to_have_text(
+                        ["Configuration", "Traffic"]
+                    )
+                    config = modal.locator(".thermostat-config")
+                    settings = config.get_by_role("region", name="Gateway settings")
+                    expect(
+                        settings.get_by_text("68.0 °F / 20.0 °C", exact=True)
+                    ).to_be_visible()
+                    expect(settings.get_by_role("heading")).to_have_text(
+                        [
+                            "Gateway settings",
+                            "Capabilities",
+                            "Metadata",
+                            "Raw gateway values",
+                        ]
+                    )
+                    rows = config.locator(".block-entry")
                     expect(rows.locator("h4")).to_have_text(
                         ["0x00", "0x05", "0x10", "0x38 / 2", "0x38 / 4", "0x52", "0x62"]
                     )
@@ -137,6 +185,24 @@ def main() -> None:
                         "event: wake"
                     )
                     expect(rows.nth(5)).to_contain_text("Supported slots: none")
+                    blocks_box = config.locator(".thermostat-blocks").bounding_box()
+                    settings_box = settings.bounding_box()
+                    assert blocks_box and settings_box
+                    if width >= 960:
+                        assert (
+                            blocks_box["x"] + blocks_box["width"]
+                            <= settings_box["x"] + 1
+                        )
+                    else:
+                        assert (
+                            blocks_box["y"] + blocks_box["height"]
+                            <= settings_box["y"] + 1
+                        )
+                        heading = settings.get_by_role(
+                            "heading", name="Gateway settings"
+                        )
+                        heading.scroll_into_view_if_needed()
+                        expect(heading).to_be_in_viewport()
                     entry = rows.last
                     expect(
                         entry.locator('.wire-field[data-coverage="unknown"]')
@@ -153,6 +219,13 @@ def main() -> None:
                         "els => els.every(e => e.scrollWidth <= e.clientWidth + 1)"
                     )
                     assert len(loads) == 1 and not calls
+                    config.get_by_role("button", name="Increase").click()
+                    expect(config.locator("output")).to_have_text("20.5 °C")
+                    modal.get_by_role("button", name="Traffic", exact=True).click()
+                    expect(config).to_be_hidden()
+                    modal.get_by_role(
+                        "button", name="Configuration", exact=True
+                    ).click()
                     refresh = modal.get_by_role("button", name="Refresh blocks")
                     refresh.click()
                     expect(page.locator("#confirm")).to_be_hidden()
@@ -168,6 +241,7 @@ def main() -> None:
                     expect(modal.locator(".block-status")).to_contain_text("Finished")
                     expect(entry).to_contain_text("No reply")
                     expect(refresh).to_be_enabled()
+                    expect(config.locator("output")).to_have_text("20.5 °C")
                     assert calls == [
                         (0, None),
                         (5, None),
@@ -177,6 +251,46 @@ def main() -> None:
                         (82, None),
                         (98, None),
                     ]
+                    config.get_by_role("button", name="Review change").click()
+                    confirm = page.locator("#confirm")
+                    expect(confirm).to_be_visible()
+                    confirm.get_by_role(
+                        "button", name="Cancel", exact=True
+                    ).last.click()
+                    write.assert_not_awaited()
+
+                    page.locator(
+                        f'[data-device="tha:{gateway_only}"] button'
+                    ).first.click()
+                    expect(modal.locator(".device-switch button")).to_have_text(
+                        ["Configuration"]
+                    )
+                    expect(
+                        modal.get_by_role("heading", name="Gateway settings")
+                    ).to_be_visible()
+                    expect(modal).to_contain_text("No native route observed")
+                    expect(
+                        modal.get_by_role("button", name="Refresh blocks")
+                    ).to_have_count(0)
+                    modal.get_by_role("button", name="Close details").click()
+
+                    page.locator(
+                        f'[data-device="tha:{other_address}"] button'
+                    ).first.click()
+                    expect(modal.locator(".device-switch button")).to_have_text(
+                        ["Blocks", "Gateway settings", "Traffic"]
+                    )
+                    expect(
+                        modal.get_by_role(
+                            "region", name="Gateway settings", include_hidden=True
+                        )
+                    ).to_be_hidden()
+                    modal.get_by_role(
+                        "button", name="Gateway settings", exact=True
+                    ).click()
+                    expect(
+                        modal.get_by_role("heading", name="Gateway settings")
+                    ).to_be_visible()
                     modal.get_by_role("button", name="Close details").click()
                     page.get_by_role(
                         "button", name="Read inventory and configuration"
@@ -188,7 +302,7 @@ def main() -> None:
                     inventory.assert_awaited_once()
                     assert not errors, errors
                     print(
-                        f"{width}x{height}: all payload diagrams, one-click reads, live progress and stale results passed"
+                        f"{width}x{height}: combined thermostat configuration, block refresh, write review and device fallbacks passed"
                     )
                 finally:
                     release.set()
