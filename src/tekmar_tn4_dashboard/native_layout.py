@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from tekmar_tn4 import NativeFrame, NativeMessage, StageCommand
+from tekmar_tn4 import NativeFrame, NativeMessage, StageCommand, fahrenheit_to_celsius
 from tekmar_tn4._native_payloads import block_fields, control_words
 from tekmar_tn4._native_payloads.codec import SETBACK
 from tekmar_tn4._native_payloads.layouts import FIXED_BLOCKS, SETPOINT_FIELDS
@@ -23,7 +23,15 @@ def flags(label: str, *groups: BitField) -> Packed:
     return Packed(label, groups)
 
 
-type Field = str | tuple[str, int] | Packed
+@dataclass(frozen=True, slots=True)
+class Annotation:
+    label: str
+    width: int
+    keys: tuple[str, ...]
+    unresolved: bool = False
+
+
+type Field = str | tuple[str, int] | Packed | Annotation
 STATUS = flags(
     "Status", ("Enabled", 1), ("Setback", 3), ("Optimum start", 2), ("Priority", 2)
 )
@@ -281,8 +289,58 @@ def block_slots(block: int, mask: int, length: int, *, report: bool) -> list[Fie
     return result
 
 
+def humidity_layout(raw: bytes, fields: Values) -> list[Field]:
+    def percent(label: str, key: str) -> Annotation:
+        value_key = key + "_percent"
+        value = fields.get(value_key)
+        unrecognized = value is None and key in fields
+        if value is not None:
+            label += f": {value}% RH"
+        elif unrecognized:
+            label += f": raw {fields[key]}"
+        return Annotation(label, 1, (key, value_key), unresolved=unrecognized)
+
+    count = raw[0] if raw else 0
+    dewpoint = "Dew point"
+    if isinstance(value := fields.get("dewpoint_f"), (int, float)):
+        dewpoint += f": {value:g} °F / {round(fahrenheit_to_celsius(value), 1):g} °C"
+    elif "dewpoint_raw" in fields:
+        dewpoint += ": unavailable"
+    parts: list[Field] = [
+        Annotation(f"External sensor byte count: {count}", 1, ("count",)),
+        flags("RH flags", ("Unmapped", 8, "flags")),
+        percent("Control RH", "control"),
+        Annotation(dewpoint + " (LE)", 2, ("dewpoint", "dewpoint_raw", "dewpoint_f")),
+        "internal_sensor_raw",
+    ]
+    if count:
+        parts.append(
+            Annotation(
+                "External RH sensor data (raw)",
+                count,
+                ("sensor_bytes_hex",),
+                unresolved=True,
+            )
+        )
+    parts.extend(
+        (
+            percent("Humidify target", "humidity_current_target"),
+            percent("Dehumidify target", "dehumidity_current_target"),
+        )
+    )
+    if isinstance(extension := fields.get("extension_hex"), str) and extension:
+        parts.append(
+            Annotation(
+                "RH extension", len(extension) // 2, ("extension_hex",), unresolved=True
+            )
+        )
+    return parts
+
+
 def payload_layout(message: NativeMessage, fields: Values) -> list[Field]:
     msg, raw = message.name, message.payload
+    if msg == "RHReport":
+        return humidity_layout(raw, fields)
     if message.message_id in StageCommand:
         return ["target_subnet", STAGE_OUTPUT, ("target_nodes_mask", 3)]
     if msg in ("BlockReport", "BlockUpdate"):
@@ -503,8 +561,19 @@ def native_spans(
                 bits.append(bit)
                 pos += width
             part["bits"] = bits[::-1]
+            if all(b.get("coverage") == "unknown" for b in bits):
+                part["coverage"] = "unknown"
             result.append(part)
             index += 1
+        elif isinstance(field, Annotation):
+            chunk = raw[index : index + field.width]
+            out = span(chunk, field.label, "unknown" if field.unresolved else "field")
+            if len(chunk) < field.width:
+                out["coverage"] = "invalid"
+                out["label"] += f" (only {len(chunk)}/{field.width} bytes)"
+            used.update(field.keys)
+            result.append(out)
+            index += len(chunk)
         else:
             name, width = field if isinstance(field, tuple) else (field, 1)
             chunk = raw[index : index + width]

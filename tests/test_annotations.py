@@ -26,6 +26,74 @@ def annotated_native(message_id: int, payload: bytes) -> tuple[NativeFrame, Span
 
 
 class AnnotationTests(unittest.TestCase):
+    def test_rh_report_projected_values_and_unresolved_bytes(self) -> None:
+        frame, payload = annotated_native(
+            0x323, bytes.fromhex("02 a5 32 4605 30 ca2f 00 64 35")
+        )
+        parts = payload["children"]
+        self.assertEqual([p["size"] for p in parts], [1, 1, 1, 2, 1, 2, 1, 1, 1])
+        self.assertEqual(
+            [p["label"] for p in parts],
+            [
+                "External sensor byte count: 2",
+                "RH flags",
+                "Control RH: 50% RH",
+                "Dew point: 50 °F / 10 °C (LE)",
+                "internal sensor raw: 48",
+                "External RH sensor data (raw)",
+                "Humidify target: 0% RH",
+                "Dehumidify target: 100% RH",
+                "RH extension",
+            ],
+        )
+        self.assertEqual(
+            [i for i, p in enumerate(parts) if p.get("coverage")], [1, 5, 8]
+        )
+        self.assertTrue(all(parts[i]["coverage"] == "unknown" for i in (1, 5, 8)))
+        self.assertEqual(
+            parts[1]["bits"],
+            [{"hi": 7, "lo": 0, "label": "Unmapped", "coverage": "unknown"}],
+        )
+        self.assertNotIn("notes", payload)
+        self.assertEqual(native_quality(frame, frame.decoded, payload)[0], "partial")
+
+    def test_rh_report_optional_targets_and_invalid_measurements(self) -> None:
+        for tail, expected in (
+            ("", []),
+            ("34", ["Humidify target: 52% RH"]),
+            ("34 ff", ["Humidify target: 52% RH", "Dehumidify target: raw 255"]),
+        ):
+            with self.subTest(tail=tail):
+                frame, payload = annotated_native(
+                    0x323, bytes.fromhex("00 00 fe ffff 3f " + tail)
+                )
+                parts = payload["children"]
+                self.assertEqual([p["label"] for p in parts[5:]], expected)
+                self.assertEqual(parts[2]["label"], "Control RH: raw 254")
+                self.assertEqual(parts[2]["coverage"], "unknown")
+                self.assertEqual(parts[3]["label"], "Dew point: unavailable (LE)")
+                self.assertNotIn("coverage", parts[3])
+                self.assertNotIn("notes", payload)
+                if len(expected) == 2:
+                    self.assertEqual(parts[-1]["coverage"], "unknown")
+                self.assertEqual(
+                    native_quality(frame, frame.decoded, payload)[0], "partial"
+                )
+
+    def test_rh_short_payload_does_not_consume_sensor_bytes_as_targets(self) -> None:
+        mandatory = bytes.fromhex("03 12 2a 4605 22 78 00 23")
+        for n in range(len(mandatory)):
+            with self.subTest(length=n):
+                frame, payload = annotated_native(0x323, mandatory[:n])
+                parts = payload["children"]
+                self.assertEqual(sum(p["size"] for p in parts), n)
+                self.assertFalse(any("target" in p["label"].lower() for p in parts))
+                self.assertEqual(
+                    native_quality(frame, frame.decoded, payload)[0], "error"
+                )
+                if n in (4, 7, 8):
+                    self.assertEqual(parts[-1]["coverage"], "invalid")
+
     def test_addressed_requests_and_replies_have_filterable_endpoints(self) -> None:
         msg = NativeMessage.request_block(
             5, source=NativeAddress(0, 0), target=NativeTargets(0x42, 0b101)
@@ -126,6 +194,7 @@ class AnnotationTests(unittest.TestCase):
 
     def test_octets_and_bit_groups_cover_the_original_frame(self) -> None:
         for message, payload in [
+            (0x323, "02 35 2a 4605 25 00ca 2f 35"),
             (0x36F, "a0 43 24 11 06 30 00 40"),
             (0x2E7, "15 00 0c 34 12"),
             (0x2E7, "15 00 0c aa bb 34 12"),
