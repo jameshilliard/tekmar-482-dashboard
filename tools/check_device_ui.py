@@ -53,6 +53,16 @@ async def read(
         row["settings"] = {
             **row["settings"],
             "heat_setpoints": {"current": {"celsius": 21, "fahrenheit": 69.8}},
+            "current_temperature": {"celsius": 20.5, "fahrenheit": 68.9},
+            "active_demand": {"name": "heat", "raw": 1},
+            "setback_state": {"name": "away", "raw": 6},
+        }
+        row["raw_settings"] = {
+            **row["raw_settings"],
+            "current_temperature": 1539,
+            "heat_setpoints": {"current": 42},
+            "active_demand": 1,
+            "setback_state": 6,
         }
         row["updated_seq"] = feed.seq + 1
         feed.publish("system", "info", "Fixture reading")
@@ -106,13 +116,30 @@ def main() -> None:
                 "settings": {
                     "mode_setting": {"name": "heat"},
                     "heat_setpoints": {"current": {"celsius": 20, "fahrenheit": 68}},
+                    "current_temperature": {"celsius": 19.5, "fahrenheit": 67.1},
+                    "current_floor_temperature": {"celsius": 20, "fahrenheit": 68},
+                    "relative_humidity": 0,
                     "active_demand": {"name": "idle", "raw": 0},
+                    "setback_state": {"name": "unocc_2", "raw": 5},
+                    "fan_percent": {"current": 40},
                 },
-                "controls": ["heat", "mode"],
+                "controls": ["heat", "fan", "mode"],
+                "fan_step": 10,
                 "owner": "sample-owner",
                 "metadata": {"type_code": 1},
-                "capabilities": {"heat_setpoint": True},
-                "raw_settings": {"mode_setting": 1},
+                "capabilities": {
+                    "heat_setpoint": True,
+                    "fan_percent": True,
+                    "cool_setpoint": False,
+                },
+                "raw_settings": {
+                    "mode_setting": 1,
+                    "current_temperature": 1521,
+                    "heat_setpoints": {"current": 40},
+                    "relative_humidity": 0,
+                    "active_demand": 0,
+                    "setback_state": 5,
+                },
                 "software_version": "J1000A",
                 "temperature_f": 68,
                 "setback_events": 2,
@@ -124,6 +151,19 @@ def main() -> None:
                 "address": gateway_only,
                 "controls": [],
                 "owner": "second-owner",
+                "capabilities": {"cool_setpoint": False},
+                "raw_settings": {
+                    "current_temperature": 65535,
+                    "relative_humidity": 255,
+                    "active_demand": 18,
+                },
+                "setback_events": 0,
+                "settings": {
+                    **feed.inventory[address]["settings"],
+                    "current_temperature": None,
+                    "relative_humidity": None,
+                    "active_demand": {"name": "unknown", "raw": 18},
+                },
             }
             for subnet in (0x13, 0x23):
                 alias = NativeAddress(subnet, 6)
@@ -193,10 +233,68 @@ def main() -> None:
                     page.locator(f'[data-device="tha:{address}"] button').first.click()
                     modal = page.locator("#detail")
                     expect(modal.locator(".device-switch button")).to_have_text(
-                        ["Configuration", "Traffic"]
+                        ["Configuration", "Device info", "Traffic"]
                     )
                     config = modal.locator(".thermostat-config")
                     settings = config.locator(".thermostat-gateway")
+                    controls = modal.get_by_role("region", name="Thermostat controls")
+                    target = controls.get_by_role("form", name="Thermostat target")
+                    mode_editor = controls.get_by_role("form", name="Thermostat mode")
+                    instruments = config.get_by_role("region", name="Gateway readings")
+                    expect(
+                        target.get_by_role("button", name="Increase")
+                    ).to_be_in_viewport()
+                    expect(mode_editor.get_by_label("Mode", exact=True)).to_have_value(
+                        "HEAT"
+                    )
+                    expect(
+                        target.get_by_role("button", name="Review target change")
+                    ).to_be_disabled()
+                    assert controls.evaluate("""e => {
+                        const art = e.parentElement.querySelector('.instrument').getBoundingClientRect();
+                        return e.getBoundingClientRect().left >= art.right && e.scrollWidth <= e.clientWidth + 1;
+                    }""")
+                    room = instruments.get_by_role("region", name="Room temperature")
+                    expect(room.locator(".metric-value")).to_have_text("67.1")
+                    expect(room.locator(".target-caption")).to_have_text(
+                        "Heat target 68.0 °F"
+                    )
+                    expect(instruments.get_by_role("meter")).to_have_attribute(
+                        "value", "0"
+                    )
+                    expect(
+                        instruments.get_by_text("Relative humidity", exact=True)
+                    ).to_be_visible()
+                    expect(
+                        instruments.get_by_role(
+                            "region", name="Setback period"
+                        ).locator("[aria-current]")
+                    ).to_have_text("Unoccupied")
+                    expect(
+                        instruments.get_by_role("region", name="Active demand").locator(
+                            "[aria-current]"
+                        )
+                    ).to_have_text("Idle")
+                    expect(config.locator(".parameters")).to_have_count(0)
+                    if args.screenshots:
+                        page.screenshot(path=args.screenshots / f"controls-{width}.png")
+                    modal.get_by_role("button", name="Device info", exact=True).click()
+                    caps = modal.get_by_role("region", name="Capabilities")
+                    expect(caps.get_by_role("listitem")).to_have_text(
+                        ["Heat setpoint", "Fan percent"]
+                    )
+                    expect(
+                        modal.locator(".thermostat-details .tech-field").first
+                    ).to_be_visible()
+                    expect(modal.locator(".thermostat-details")).not_to_contain_text(
+                        "Cool setpoint"
+                    )
+                    expect(modal.locator(".thermostat-details")).to_contain_text("0x28")
+                    if args.screenshots:
+                        page.screenshot(path=args.screenshots / f"identity-{width}.png")
+                    modal.get_by_role(
+                        "button", name="Configuration", exact=True
+                    ).click()
                     rows = config.locator(".block-entry")
                     reported = config.locator('.block-entry[data-state="reported"]')
                     expect(reported.locator("h4")).to_have_text(
@@ -204,8 +302,19 @@ def main() -> None:
                     )
                     for row, report in zip(reported.all(), reports, strict=True):
                         expect(row.locator(".wire-byte code")).to_have_text(
-                            report.message.payload.hex(" ").upper().split()
+                            report.message.payload[2:].hex(" ").upper().split()
                         )
+                        expect(row.locator(".wire-byte").first).to_have_attribute(
+                            "data-offset", "02"
+                        )
+                        expect(row.locator("h4")).to_have_attribute(
+                            "title",
+                            "ID bytes (little-endian): "
+                            + report.message.payload[:2].hex(" ").upper(),
+                        )
+                    expect(
+                        rows.locator('.wire-field[data-label^="block id:"]')
+                    ).to_have_count(0)
                     expect(
                         reported.nth(1)
                         .locator(".wire-field")
@@ -230,9 +339,9 @@ def main() -> None:
                         "Not yet queried"
                     )
                     expect(mode.locator(".wire-byte")).to_have_count(0)
-                    expect(config.locator(".block-setting")).to_have_count(2)
+                    expect(config.locator(".block-setting")).to_have_count(3)
                     expect(settings.locator(".block-setting")).to_have_count(0)
-                    expect(settings).to_contain_text("Active demand")
+                    expect(instruments).to_contain_text("Active demand")
                     expect(settings).not_to_contain_text("Mode setting")
                     expect(config.locator(".block-heading")).to_contain_text(
                         "7 reported"
@@ -253,9 +362,19 @@ def main() -> None:
                         "els => els.every(e => e.scrollWidth <= e.clientWidth + 1)"
                     )
                     assert len(loads) == 1 and not calls
+                    config.get_by_role("button", name="Adjust fan percentage").click()
+                    expect(target.get_by_label("Setting", exact=True)).to_have_value(
+                        "fan"
+                    )
+                    expect(target.locator("output")).to_have_text("40 %")
+                    target.get_by_role("button", name="Increase").click()
+                    expect(target.locator("output")).to_have_text("50 %")
                     heat.get_by_role("button", name="Adjust heat setpoints").click()
-                    heat.get_by_role("button", name="Increase").click()
-                    expect(heat.locator("output")).to_have_text("20.5 °C")
+                    expect(
+                        target.get_by_role("button", name="Increase")
+                    ).to_be_focused()
+                    target.get_by_role("button", name="Increase").click()
+                    expect(target.locator("output")).to_have_text("20.5 °C")
                     counters.device.assert_not_awaited()
                     show_traffic = modal.get_by_role(
                         "button", name="Traffic", exact=True
@@ -272,6 +391,12 @@ def main() -> None:
                         show_traffic.click()
                         expect(config).to_be_hidden()
                         expect(modal.locator(".traffic-panel")).to_contain_text(outcome)
+                        if outcome.startswith("18,"):
+                            expect(modal.locator(".traffic-bar")).to_have_count(2)
+                            if args.screenshots:
+                                page.screenshot(
+                                    path=args.screenshots / f"traffic-{width}.png"
+                                )
                         show_config.click()
                     assert counters.device.await_count == 4
                     counters.device.assert_awaited_with(native_path)
@@ -299,7 +424,14 @@ def main() -> None:
                         "69.8 °F / 21.0 °C"
                     )
                     expect(refresh).to_be_enabled()
-                    expect(config.locator("output")).to_have_text("20.5 °C")
+                    expect(target.locator("output")).to_have_text("20.5 °C")
+                    expect(room.locator(".metric-value")).to_have_text("68.9")
+                    expect(modal.locator(".device-intro .lcd")).to_have_text("68.9°")
+                    expect(
+                        instruments.get_by_role("region", name="Active demand").locator(
+                            "[aria-current]"
+                        )
+                    ).to_have_text("Heat")
                     assert calls == [
                         (0, None),
                         (1, None),
@@ -321,9 +453,19 @@ def main() -> None:
                         (82, None),
                         (98, None),
                     ]
-                    config.get_by_role("button", name="Review change").click()
+                    target.get_by_role("button", name="Review target change").click()
                     confirm = page.locator("#confirm")
                     expect(confirm).to_be_visible()
+                    expect(confirm.locator(".setting-review")).to_contain_text(
+                        "20.5 °C / 68.9 °F"
+                    )
+                    confirm.get_by_role(
+                        "button", name="Cancel", exact=True
+                    ).last.click()
+                    page.locator(f'[data-device="tha:{address}"] button').first.click()
+                    mode_editor.get_by_label("Mode", exact=True).select_option("OFF")
+                    mode_editor.get_by_role("button", name="Review mode change").click()
+                    expect(confirm.locator(".setting-review")).to_contain_text("OFF")
                     confirm.get_by_role(
                         "button", name="Cancel", exact=True
                     ).last.click()
@@ -333,7 +475,7 @@ def main() -> None:
                         f'[data-device="tha:{gateway_only}"] button'
                     ).first.click()
                     expect(modal.locator(".device-switch button")).to_have_text(
-                        ["Configuration"]
+                        ["Configuration", "Device info"]
                     )
                     expect(
                         modal.get_by_role(
@@ -345,8 +487,24 @@ def main() -> None:
                         modal.get_by_role("region", name="Block 0x05", exact=True)
                     ).to_contain_text("68.0 °F")
                     expect(modal).to_contain_text("No native route observed")
+                    expect(controls.locator("form")).to_have_count(0)
+                    expect(instruments.get_by_role("meter")).to_have_count(0)
+                    expect(room).to_contain_text("Not reported")
+                    expect(modal.locator(".device-intro .lcd")).to_have_text("—")
+                    expect(room.locator(".temperature-scale")).to_have_count(0)
+                    expect(
+                        instruments.get_by_role("region", name="Active demand")
+                    ).to_contain_text("Unknown (18)")
+                    expect(
+                        instruments.locator(".reading-states [aria-current]")
+                    ).to_have_count(0)
+                    expect(instruments).to_contain_text("No scheduled events reported")
                     expect(
                         modal.get_by_role("button", name="Refresh blocks")
+                    ).to_have_count(0)
+                    modal.get_by_role("button", name="Device info", exact=True).click()
+                    expect(
+                        modal.get_by_role("region", name="Capabilities")
                     ).to_have_count(0)
                     modal.get_by_role("button", name="Close details").click()
 
@@ -362,7 +520,7 @@ def main() -> None:
                     )
                     expect(
                         modal.locator(".unassigned-settings .block-setting")
-                    ).to_have_count(2)
+                    ).to_have_count(3)
                     modal.get_by_role("button", name="Close details").click()
 
                     page.locator(

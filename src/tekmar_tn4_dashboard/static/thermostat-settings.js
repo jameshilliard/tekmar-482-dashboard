@@ -1,4 +1,5 @@
-import { parameters, scalar } from "./parameters.js";
+import { fieldDiagram, scalar, supportedCapabilities } from "./parameters.js";
+import { gatewayReadings, readingKeys } from "./gateway-readings.js";
 
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -35,29 +36,31 @@ function readings(control, value, raw) {
   return dl;
 }
 
-function facts(parent, title, values) {
-  if (Object.keys(values || {}).length) parent.append(el("h3", "", title), parameters(values));
+function facts(parent, title, values, raw = false) {
+  if (Object.keys(values || {}).length) parent.append(el("h3", "", title), fieldDiagram(values, raw));
 }
 
 export class ThermostatSettings {
-  constructor(device, bindings, editor) {
+  constructor(device, bindings, controls, lcd) {
     this.device = device;
     this.bindings = bindings;
-    this.editor = editor;
+    this.controls = controls;
+    this.lcd = lcd;
     this.groups = new Map();
     this.slots = new Map();
     this.root = el("section", "thermostat-gateway");
     this.fallback = el("div", "unassigned-settings");
     this.fallbackTitle = el("h3", "", "Gateway settings");
-    this.remaining = el("div", "gateway-readings");
-    this.otherEditor = el("div", "");
+    this.instruments = el("div", "thermostat-instruments");
+    this.details = el("div", "thermostat-details");
+    this.extra = el("div", "");
     const info = el("div", "gateway-attributes");
-    for (const [title, values] of [["Capabilities", device.capabilities], ["Metadata", device.metadata]]) {
-      const section = el("section", "");
-      facts(section, title, values);
-      if (section.childElementCount) info.append(section);
-    }
-    this.root.append(this.fallbackTitle, this.fallback, this.otherEditor, this.remaining, info);
+    const caps = supportedCapabilities(device.capabilities), metadata = el("section", "");
+    if (caps) info.append(caps);
+    facts(metadata, "Metadata", device.metadata);
+    if (metadata.childElementCount) info.append(metadata);
+    this.root.append(this.fallbackTitle, this.fallback);
+    this.details.append(info, this.extra);
     this.update(device);
   }
 
@@ -76,6 +79,9 @@ export class ThermostatSettings {
     this.last = runtime;
     const d = {...this.device, ...runtime};
     const settings = d.settings || {}, raw = d.raw_settings || {}, controls = d.controls || [];
+    this.controls.update(d);
+    const f = "current_temperature" in settings ? settings.current_temperature?.fahrenheit : d.temperature_f;
+    this.lcd.textContent = Number.isFinite(f) ? f.toFixed(1) + "°" : "—";
     for (const [key, {control}] of Object.entries(this.bindings)) {
       const adjustable = controls.includes(control);
       let group = this.groups.get(key);
@@ -104,35 +110,21 @@ export class ThermostatSettings {
         icon.src = "/static/icons/sliders-horizontal.svg";
         icon.alt = "";
         b.append(icon);
-        b.setAttribute("aria-expanded", "false");
-        b.onclick = () => {
-          const form = group.querySelector("form");
-          if (form) form.remove();
-          else group.append(this.editor({...this.device, ...this.last}, control));
-          b.setAttribute("aria-expanded", String(!form));
-        };
+        b.onclick = () => this.controls.focus(control);
         group.append(b);
       } else if (!adjustable && toggle) {
         toggle.remove();
-        group.querySelector("form")?.remove();
       }
     }
     this.place();
-    const other = controls.filter(c => !Object.values(this.bindings).some(b => b.control === c));
-    if (this.otherEditor.dataset.controls !== other.join(",")) {
-      this.otherEditor.replaceChildren(...(other.length ? [this.editor({...d, controls: other})] : []));
-      this.otherEditor.dataset.controls = other.join(",");
-    }
-    const rest = Object.fromEntries(Object.entries(settings).filter(([k]) => !(k in this.bindings)));
-    if (d.setback_events != null) rest.setback_events = d.setback_events;
-    const codes = Object.fromEntries(Object.entries(raw).filter(([k, v]) =>
-      !(k in this.bindings) && v !== rest[k]?.raw && v !== rest[k]));
-    const signature = JSON.stringify([rest, codes]);
-    if (signature !== this.remaining.dataset.readings) {
-      this.remaining.replaceChildren();
-      facts(this.remaining, "Gateway readings", rest);
-      facts(this.remaining, "Raw gateway values", codes);
-      this.remaining.dataset.readings = signature;
+    const signature = JSON.stringify([settings, raw, d.setback_events]);
+    if (signature !== this.readingSignature) {
+      this.instruments.replaceChildren(gatewayReadings(settings, raw, d.setback_events));
+      this.extra.replaceChildren();
+      facts(this.extra, "Other gateway settings", Object.fromEntries(Object.entries(settings)
+        .filter(([k]) => !readingKeys.has(k) && !(k in this.bindings))));
+      facts(this.extra, "Raw gateway values", raw, true);
+      this.readingSignature = signature;
     }
   }
 }

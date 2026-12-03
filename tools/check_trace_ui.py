@@ -296,12 +296,16 @@ def check(page: Page, url: str, screenshots: Path | None) -> None:
         modal.get_by_role("button", name="Configuration", exact=True)
     ).to_have_attribute("aria-pressed", "true")
     modal.locator(".block-entry .block-setting").first.wait_for()
+    expect(modal.get_by_role("region", name="Gateway readings")).to_be_visible()
+    expect(modal.get_by_role("form", name="Thermostat target")).to_be_visible()
+    expect(
+        modal.locator('.block-entry .wire-field[data-label^="block id:"]')
+    ).to_have_count(0)
+    modal.get_by_role("button", name="Traffic", exact=True).click()
+    expect(modal.get_by_role("region", name="RX frames").first).to_be_visible()
+    modal.get_by_role("button", name="Device info", exact=True).click()
     modal.get_by_role("heading", name="Metadata", exact=True).wait_for()
-    table = modal.locator(".parameters:visible").first
-    aligned = table.locator("th[scope=row] + td").evaluate_all(
-        "cells => new Set(cells.map(c=>Math.round(c.getBoundingClientRect().left))).size"
-    )
-    assert aligned == 1
+    expect(modal.locator(".tech-field").first).to_be_visible()
     modal.get_by_role("button", name="Close details").click()
     fixture = page.evaluate("""async () => {
         const {parameters}=await import(location.origin+'/static/parameters.js');

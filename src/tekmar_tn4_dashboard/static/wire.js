@@ -37,7 +37,7 @@ export function wireDiagram(event, inspect = false, columns = null, wireOffset =
   tree.setAttribute("role", "group");
   tree.setAttribute("aria-label", event.wire_format || "TPCK frame");
   const { bytes, escapes } = octets(event);
-  let at = 0;
+  let at = event.start_offset ?? 0;
   function draw(node) {
     if (node.children) {
       const section = element("div", "wire-group");

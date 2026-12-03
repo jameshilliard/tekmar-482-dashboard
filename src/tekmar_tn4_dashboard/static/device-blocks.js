@@ -34,9 +34,17 @@ export class BlockList {
       }
       const body = row.lastElementChild;
       if (reported && row.dataset.payloadHex !== block.payload_hex) {
+        const [payload] = block.layout, first = payload?.children?.[0], heading = row.querySelector("h4");
+        // The row heading owns the received two-byte block ID. Keep the
+        // original byte offsets for every field that follows it.
+        const idEnd = first?.kind === "field" && first.end === 2 && !first.coverage ? first.end : 0;
+        if (idEnd) heading.title = "ID bytes (little-endian): " +
+          block.payload_hex.slice(0, 4).match(/../g).join(" ").toUpperCase();
+        else heading.removeAttribute("title");
         body.firstElementChild.removeAttribute("title");
         body.firstElementChild.replaceChildren(wireDiagram({
-          wire_hex: block.payload_hex, wire_format: "Block " + id + " payload", layout: block.layout,
+          wire_hex: block.payload_hex, start_offset: idEnd, wire_format: "Block " + id + " payload",
+          layout: idEnd ? [{...payload, children: payload.children.slice(1)}] : block.layout,
         }));
         row.dataset.payloadHex = block.payload_hex;
         const grade = row.querySelector(".block-grade");
@@ -45,6 +53,7 @@ export class BlockList {
         grade.title = block.reason || "";
       } else if (!reported) {
         delete row.dataset.payloadHex;
+        row.querySelector("h4").removeAttribute("title");
         row.querySelector(".block-grade").textContent = "";
         const payload = body.firstElementChild;
         const text = block.no_reply ? "No reply" : "Not yet queried";

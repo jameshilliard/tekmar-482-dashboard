@@ -111,19 +111,22 @@ Extended Raw labels the gateway's own on-bus echo as TX. It is not a
 device reply and cannot create a peer or update its settings.
 Click an endpoint or use **End device** to filter by a source or explicit
 destination. A bus-wide broadcast is not attributed to individual devices.
-Open a thermostat icon for **Configuration**. Mode, heat, cool, floor, fan and
-humidity settings appear in their corresponding native block rows. **Gateway**
-labels the gateway reading, not a decoded byte. Use the sliders icon to adjust a
-supported setting. Live readings such as room temperature and demand stay
-separate, as do settings without an unambiguous matching block.
+Open a thermostat icon to adjust its target or mode beside the thermostat
+diagram. Controls appear only when supported, and changes require review.
+**Gateway readings** shows measured room and floor temperatures, their current
+targets when available, humidity, demand and the active setback period.
+**Device info** holds advertised capabilities, metadata and raw values.
+Native block rows keep their gateway settings labeled separately from decoded
+bytes. The sliders icon focuses the same control used in the header.
 
 Gray rows are model-specific read candidates, not confirmed features. **Not yet
 queried** means no report or completed dashboard read on this connection;
 **No reply** means a dashboard read completed without a report. A thermostat
 with no observed route can show model candidates, but cannot refresh them.
 Each actual report, including an empty one, shows the received payload. Indexed
-instances stay separate. Unmapped bytes are amber; the trace inspector shows
-the full frame.
+instances stay separate. The heading shows the block ID once; hover it for the
+received ID bytes. The colored fields start at the support mask. Unmapped bytes
+are amber; the trace inspector still shows the full frame.
 
 Opening the dialog is passive. On a custom gateway in Normal mode, **Refresh
 blocks** immediately reads the route's identity, model candidates and previously
@@ -133,8 +136,9 @@ missing reply leaves the last sample visible and marked as such.
 When serving the UI under a DNS alias, set `--operator-host NAME` (or
 `TEKMAR_OPERATOR_HOST`) to that exact hostname to allow same-origin actions.
 
-Diagnostics and device dialogs can read the gateway's own 64-bit traffic
-counters. These keep counting with no connected browser or host. Port totals
+Opening **Traffic** or **Diagnostics** reads the gateway's own 64-bit traffic
+counters and refreshes them while visible. The counters keep counting with no
+connected browser or host. Port totals
 include invalid RX and non-addressed TX; device totals include valid RX and
 explicitly unicast block TX, split by link outcome. Counts restart at boot.
 

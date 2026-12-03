@@ -1,6 +1,6 @@
 import { rawEditor, toolEditors, transactionEditors } from "./controls.js";
 import { syncTrafficPanels, trafficPanel } from "./traffic.js";
-import { parameters as facts, thermostatSummary } from "./parameters.js";
+import { fieldDiagram, parameters as facts, supportedCapabilities, thermostatSummary } from "./parameters.js";
 import { deviceCard, instrument, tracePath, packet } from "./instruments.js";
 import { TraceTabs } from "./traces.js";
 import {
@@ -12,6 +12,7 @@ import { ClientInspector } from "./client-trace.js";
 import { wireDiagram } from "./wire.js";
 import { BlockList, DeviceBlocks } from "./device-blocks.js";
 import { ThermostatSettings } from "./thermostat-settings.js";
+import { periodName } from "./gateway-readings.js";
 import { Viewfinder } from "./viewfinder.js";
 const $ = (q, root = document) => root.querySelector(q);
 const $$ = (q, root = document) => [...root.querySelectorAll(q)];
@@ -439,7 +440,7 @@ function showCards(peers) {
         const s = shown.status;
         openDetail(s.model ? `tekmar ${s.model} · Gateway` : "tN4 gateway", [
           el("h3", "Gateway configuration"),
-          facts(s),
+          fieldDiagram(s),
           trafficPanel(null, (key) => traceTabs.devices.name(key)),
           btn("Open diagnostics", () => {
             $("#detail").close();
@@ -570,11 +571,11 @@ function deviceSections(groups) {
   }
   return root;
 }
-function configurationViews(d, native) {
-  if (d.family === "thermostat") {
+function configurationViews(d, native, view) {
+  if (view) {
     const config = el("div", null, "thermostat-config");
-    const view = new ThermostatSettings(d, catalog.thermostat_settings, settingForm);
     openThermostat = view;
+    config.append(view.instruments);
     if (native.length === 1) {
       view.route = native[0].key;
       view.routeSlots = new Map();
@@ -593,7 +594,7 @@ function configurationViews(d, native) {
       }
     }
     config.append(view.root);
-    return [["Configuration", [config]]];
+    return [["Configuration", [config]], ["Device info", [view.details]]];
   }
   const blocks = native.map(peer => blockSection(peer));
   const editor = d.controls.length ? [settingForm(d)] : [];
@@ -603,18 +604,19 @@ function configurationViews(d, native) {
   gateway.append(
     el("h3", "Gateway settings"),
     Object.keys(settings).length
-      ? facts(settings)
+      ? fieldDiagram(settings)
       : el("p", "No gateway settings reported.", "meta"),
   );
   if (d.setback_events != null)
-    gateway.append(facts({ setback_events: d.setback_events }));
+    gateway.append(fieldDiagram({ setback_events: d.setback_events }));
+  const caps = supportedCapabilities(d.capabilities);
+  if (caps) gateway.append(caps);
   for (const [label, values] of [
-    ["Capabilities", d.capabilities],
     ["Metadata", d.metadata],
     ["Raw gateway values", d.raw_settings],
   ]) {
     if (Object.keys(values || {}).length)
-      gateway.append(el("h3", label), facts(values));
+      gateway.append(el("h3", label), fieldDiagram(values, values === d.raw_settings));
   }
   return [["Blocks", blocks], ["Gateway settings", [...editor, gateway]]];
 }
@@ -630,10 +632,15 @@ async function deviceDetails(address) {
       el("span", [busLabel(d.port), "tHA " + d.address,
         d.software_version ?? (native.length === 1 ? native[0].software_version : null)]
         .filter(Boolean).join(" · "), "mono"));
-    intro.append(
-      instrument(d),
-      identity,
-    );
+    const art = instrument(d);
+    intro.append(art, identity);
+    let thermostat = null;
+    if (d.family === "thermostat") {
+      intro.classList.add("thermostat-head");
+      const controls = thermostatControls();
+      intro.append(controls.root);
+      thermostat = new ThermostatSettings(d, catalog.thermostat_settings, controls, art.querySelector(".lcd"));
+    }
     const filter = btn("", () => {
         $("#detail").close();
         traceTabs.inventory(shown.devices, shown.peers);
@@ -646,7 +653,7 @@ async function deviceDetails(address) {
     filter.append(icon("activity"));
     intro.append(filter);
     const sections = deviceSections([
-      ...configurationViews(d, native),
+      ...configurationViews(d, native, thermostat),
       ["Traffic", native.map((p) => trafficPanel(p))],
     ]);
     openDetail(
@@ -657,11 +664,14 @@ async function deviceDetails(address) {
     showResult(err.message);
   }
 }
-function settingForm(d, fixed) {
+const adjustmentLabels = {heat: "Heat target", cool: "Cool target", floor: "Floor target",
+  target: "Device target", fan: "Fan percentage", humidity_min: "Minimum humidity", humidity_max: "Maximum humidity", mode: "Mode"};
+function settingEditor(d, choices, inHeader = false) {
   const form = el("form", null, "work-form"),
     fields = el("div", null, "formrow");
   const label = (text, input) => {
     const l = el("label", text);
+    input.setAttribute("aria-label", text);
     l.append(input);
     return l;
   };
@@ -671,11 +681,11 @@ function settingForm(d, fixed) {
     display = el("output");
   choose(
     setting,
-    (fixed ? [fixed] : d.controls).map((k) => [k, tidy(k)]),
+    choices.map(k => [k, adjustmentLabels[k] || tidy(k)]),
   );
   choose(
     mode,
-    catalog.modes.map((k) => [k, tidy(k)]),
+    catalog.modes.map(k => [k, k[0] + k.slice(1).toLowerCase()]),
   );
   choose(
     slot,
@@ -684,7 +694,7 @@ function settingForm(d, fixed) {
         ([k]) =>
           k === "CURRENT" || k === "AWAY" || k.endsWith("_" + d.setback_events),
       )
-      .map(([k, v]) => [v, tidy(k)]),
+      .map(([k, v]) => [v, periodName(k.toLowerCase())]),
   );
   slot.value = catalog.setbacks.CURRENT;
   const target = el("div", null, "stepper"),
@@ -701,7 +711,9 @@ function settingForm(d, fixed) {
     b.className = n.toLowerCase();
   }
   display.setAttribute("aria-live", "polite");
-  target.append(down, display, up);
+  const valueDisplay = el("span", null, "step-reading"), alternate = el("small", null, "step-alternate");
+  if (inHeader) valueDisplay.append(display, alternate);
+  target.append(down, inHeader ? valueDisplay : display, up);
   const sl = label("Setback", slot),
     ml = label("Mode", mode),
     vl = el("div", null, "step-field"),
@@ -711,6 +723,8 @@ function settingForm(d, fixed) {
   function update() {
     display.textContent =
       value == null ? "Not reported" : value + (temperature ? " °C" : " %");
+    alternate.hidden = !temperature || value == null;
+    alternate.textContent = alternate.hidden ? "" : (value * 1.8 + 32).toFixed(1) + " °F";
     apply.disabled =
       setting.value === "mode"
         ? !mode.value || mode.value === base
@@ -718,9 +732,7 @@ function settingForm(d, fixed) {
   }
   function reset() {
     const s = setting.value,
-      tag = slot.selectedOptions[0]?.textContent
-        .replaceAll(" ", "_")
-        .toLowerCase();
+      tag = Object.keys(catalog.setbacks).find(k => catalog.setbacks[k] === Number(slot.value))?.toLowerCase();
     const k = {
       heat: "heat_setpoints",
       cool: "cool_setpoints",
@@ -736,7 +748,7 @@ function settingForm(d, fixed) {
     vl.hidden = s === "mode";
     ml.hidden = s !== "mode";
     sl.hidden = s === "mode" || s.startsWith("humidity");
-    caption.textContent = temperature ? "Target" : "Percentage";
+    caption.textContent = inHeader && choices.length === 1 ? adjustmentLabels[s] : temperature ? "Target" : "Percentage";
     step = temperature
       ? s === "target"
         ? 0.1
@@ -762,8 +774,14 @@ function settingForm(d, fixed) {
   }
   setting.onchange = slot.onchange = reset;
   mode.onchange = update;
-  if (!fixed) fields.append(label("Setting", setting));
-  fields.append(sl, vl, ml);
+  if (!inHeader || choices.length > 1) fields.append(label("Setting", setting));
+  fields.append(vl, ml, sl);
+  if (inHeader) {
+    const isMode = choices[0] === "mode";
+    form.setAttribute("aria-label", isMode ? "Thermostat mode" : "Thermostat target");
+    apply.textContent = "Review";
+    apply.ariaLabel = isMode ? "Review mode change" : "Review target change";
+  }
   form.append(fields, apply);
   reset();
   form.onsubmit = (e) => {
@@ -782,7 +800,49 @@ function settingForm(d, fixed) {
       },
     });
   };
-  return form;
+  return {
+    form,
+    update(next) {
+      const clean = apply.disabled;
+      d = next;
+      if (clean) reset();
+    },
+    focus(control) {
+      if (!choices.includes(control)) return false;
+      if (control !== setting.value) { setting.value = control; reset(); }
+      form.scrollIntoView({block: "nearest"});
+      (control === "mode" ? mode : up).focus({preventScroll: true});
+      return true;
+    },
+  };
+}
+function settingForm(d) {
+  return settingEditor(d, d.controls).form;
+}
+function thermostatControls() {
+  const root = el("section", null, "thermostat-controls");
+  root.setAttribute("aria-label", "Thermostat controls");
+  let signature, editors = [];
+  return {
+    root,
+    update(d) {
+      const keys = d.controls || [];
+      const next = JSON.stringify([keys, d.setback_events, d.fan_step]);
+      if (signature === next) {
+        for (const editor of editors) editor.update(d);
+        return;
+      }
+      signature = next;
+      const targets = keys.filter(k => k !== "mode");
+      if (d.settings?.mode_setting?.name === "cool" && targets.includes("cool"))
+        targets.unshift(...targets.splice(targets.indexOf("cool"), 1));
+      editors = [targets, keys.includes("mode") ? ["mode"] : []]
+        .filter(choices => choices.length).map(choices => settingEditor(d, choices, true));
+      root.replaceChildren(...editors.map(e => e.form));
+      if (!editors.length) root.append(el("small", "No controls reported.", "meta"));
+    },
+    focus(control) { editors.some(editor => editor.focus(control)); },
+  };
 }
 $("#refresh-devices").onclick = () => runOperation({ name: "inventory-read" });
 function climateDevices() {
@@ -862,11 +922,11 @@ async function peerDetails(p) {
     );
     const full = p.node != null ? deviceSections([
       ["Blocks", [blockSection(p)]],
-      ["Reported messages", [facts(record.values || {})]],
+      ["Reported messages", [fieldDiagram(record.values || {})]],
       ["Traffic", [trafficPanel(p)]],
-    ]) : facts(record.values || {});
+    ]) : fieldDiagram(record.values || {});
     openDetail(p.model ? "tekmar " + p.model : "Network source " + p.key, [
-      facts({
+      fieldDiagram({
         bus: p.port,
         display_address: p.address,
         model: p.model,
@@ -1150,13 +1210,22 @@ function review(payload) {
   pending = payload;
   const settings = { ...payload.values };
   delete settings.owner;
-  $("#review").replaceChildren(
-    facts({
+  if (payload.name === "device-setting") {
+    const {address, setting, setback, value} = settings, isMode = setting === "mode";
+    const temp = ["heat", "cool", "floor", "target"].includes(setting);
+    const period = Object.keys(catalog.setbacks).find(k => catalog.setbacks[k] === setback)?.toLowerCase();
+    const preview = el("section", null, "setting-review");
+    preview.append(el("h3", adjustmentLabels[setting]), el("strong", isMode ? tidy(value) :
+      temp ? value + " °C / " + (value * 1.8 + 32).toFixed(1) + " °F" : value + "%"),
+    el("small", ["tHA " + address, !isMode && !setting.startsWith("humidity") && period ? periodName(period) : ""].filter(Boolean).join(" · ")));
+    $("#review").replaceChildren(preview);
+  } else {
+    $("#review").replaceChildren(facts({
       operation: payload.name,
       ...settings,
       ...(payload.args?.length ? { arguments: payload.args.join(" ") } : {}),
-    }),
-  );
+    }));
+  }
   $("#confirm").showModal();
 }
 $("#execute").onclick = () => {

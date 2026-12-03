@@ -175,7 +175,71 @@
 .device-identity .mono { font-size: .8rem; color: var(--muted); }
 #detail:has(.device-sections):has(.block-inspector) { max-width: min(74rem, 96vw); }
 #detail:has(.thermostat-config) { max-width: min(74rem, 96vw); }
+#detail .device-intro.thermostat-head { display: grid; grid-template-areas: "art identity controls filter"; grid-template-columns: auto minmax(7rem, max-content) minmax(0, 1fr) auto; }
+.thermostat-head .instrument { grid-area: art; }
+.thermostat-head .device-identity { grid-area: identity; }
+.thermostat-head .device-filter { grid-area: filter; }
+.thermostat-controls { grid-area: controls; display: flex; align-items: end; gap: 6px 16px; flex-wrap: wrap; min-width: 0; }
+.thermostat-controls .work-form { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: end; padding: 0; border: 0; max-width: 100%; }
+.thermostat-controls .formrow { display: contents; }
+.thermostat-controls .work-form button { margin: 0; }
+.thermostat-controls .stepper { gap: 2px; }
+.thermostat-controls .stepper output { min-inline-size: 5.5rem; }
+.step-reading { display: grid; justify-items: center; align-content: center; }
+.step-alternate { color: var(--muted); font: .72rem/1.25 var(--mono); }
+.setting-review { display: grid; gap: 4px; padding: 6px 10px; border-inline-start: 3px solid var(--green); }
+.setting-review h3 { margin: 0; }
+.setting-review strong { font: 650 1.2rem/1.3 var(--mono); }
+.setting-review small { color: var(--muted); }
+.thermostat-controls .work-form select { min-width: 0; max-width: 100%; }
+@media (max-width: 54rem) {
+  #detail .device-intro.thermostat-head { grid-template-areas: "art identity filter" "art controls controls"; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 6px 10px; }
+}
+@media (max-width: 35rem) {
+  .thermostat-controls .stepper output { min-inline-size: 3.9rem; }
+  .thermostat-controls .work-form select { max-inline-size: 7.1rem; }
+}
+@media (max-width: 23rem) {
+  #detail .device-intro.thermostat-head { grid-template-areas: "art identity filter" "controls controls controls"; }
+}
+.gateway-readings { margin-block: 10px; }
+.gateway-readings h3 { margin: 0 0 4px; }
+.gateway-instruments { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); border-block: 1px solid var(--line); }
+.gateway-instruments:empty { display: none; }
+.gateway-metric { min-width: 0; padding: 6px 10px; border-inline-start: 2px solid var(--line); }
+.gateway-metric h4 { display: flex; align-items: center; gap: 5px; margin: 0 0 3px; color: var(--muted); font: 600 .76rem/1.35 system-ui, sans-serif; }
+.gateway-metric h4 img { width: 15px; height: 15px; }
+.metric-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 1px 4px; overflow-wrap: anywhere; }
+.metric-value { color: var(--ink); font: 650 1.35rem/1.25 var(--mono); }
+.metric-missing, .metric-unit, .metric-alternate, .metric-note, .target-caption { color: var(--muted); font: 500 .78rem/1.35 system-ui, sans-serif; }
+.metric-unit { color: var(--ink); }
+.metric-alternate { margin-inline-start: 3px; }
+.temperature-scale { position: relative; height: 3px; background: #d9dedc; margin: 6px 3px 3px; }
+.temperature-scale i { position: absolute; top: 50%; transform: translate(-50%, -50%); }
+.measured-mark { width: 7px; height: 7px; border-radius: 50%; background: #176858; }
+.target-mark { width: 2px; height: 11px; background: #885e1c; }
+.target-caption, .metric-note { display: block; margin-top: 3px; }
+.humidity-meter { display: block; width: 100%; height: 8px; margin: 4px 0; accent-color: #24729c; }
+.reading-states { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
+.reading-states span { padding: 2px 4px; background: #edf1ef; color: #59635e; font: 500 .72rem/1.15 system-ui, sans-serif; }
+.reading-states [aria-current="true"] { font-weight: 700; color: #114f40; background: #cbebda; border-bottom: 2px solid currentColor; }
+[data-demand="heat"] .reading-states [aria-current] { color: #804119; background: #ffe2c7; }
+[data-demand="cool"] .reading-states [aria-current] { color: #155179; background: #d6edfd; }
+@media (max-width: 35rem) {
+  .gateway-instruments { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 3px; }
+  .gateway-metric { padding-inline: 6px; }
+}
 .gateway-attributes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 0 16px; }
+.capability-list { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0; margin: 0; list-style: none; }
+.capability-list li { display: inline-flex; align-items: center; gap: 5px; padding: 3px 6px; background: #edf6f1; color: #205d48; font-size: .83rem; }
+.capability-list img { width: 16px; height: 16px; }
+.tech-diagram, .tech-group { display: flex; flex-wrap: wrap; align-content: start; align-items: start; gap: 4px 8px; min-width: 0; }
+.tech-group { display: grid; gap: 2px; border-inline-start: 2px solid #c3d7ce; padding-inline-start: 6px; }
+.tech-group h4 { margin: 0; color: var(--muted); font: 600 .75rem/1.4 system-ui, sans-serif; }
+.tech-fields { display: flex; flex-wrap: wrap; min-width: 0; gap: 3px; }
+.tech-field { display: grid; align-content: start; padding: 3px 7px; background: #edf3f1; border-bottom: 2px solid #9cbcae; min-width: 0; overflow-wrap: anywhere; }
+.tech-field small { color: var(--muted); font: .72rem/1.3 system-ui, sans-serif; }
+.tech-field strong { color: var(--ink); font: 600 .86rem/1.4 var(--mono); }
 .block-setting { display: flex; flex-wrap: wrap; gap: 3px 10px; align-items: baseline; padding: 3px 6px; border-inline-start: 2px solid #64857a; background: #f0f6f3; color: #233e34; font: .8rem/1.4 system-ui, sans-serif; }
 .block-setting .setting-source { color: #49615a; font-size: .72rem; }
 .block-setting .setting-values { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0; }
@@ -185,9 +249,6 @@
 .setting-raw { margin-inline-start: 4px; }
 .block-setting .adjust-setting { align-self: center; margin-inline-start: auto; padding: 3px 6px; line-height: 1; }
 .adjust-setting img { width: 16px; height: 16px; }
-.block-setting .work-form { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; padding: 4px 0; border: 0; }
-.block-setting .formrow { display: contents; }
-.block-setting .work-form button { margin-top: 0; }
 .unassigned-settings { display: grid; gap: 2px; }
 .device-switch { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin-top: 10px; }
 .device-switch button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 6px 10px; background: transparent; }
@@ -1061,26 +1122,25 @@ dialog .work-form button {
 .operation-children {
   flex-basis: 100%;
 }
-.traffic-table {
-  overflow-x: auto;
-  max-width: 100%;
-  margin: 4px 0;
+.traffic-flow { display: grid; grid-template-columns: minmax(0, .65fr) repeat(2, minmax(0, 1fr)); align-items: start; gap: 8px 14px; padding-block: 6px; border-top: 1px solid var(--line); }
+.traffic-flow h4, .traffic-flow h5 { margin: 0; font-size: .83rem; overflow-wrap: anywhere; }
+.traffic-direction { min-width: 0; }
+.traffic-direction h5, .traffic-direction small { color: var(--muted); font: .75rem/1.4 system-ui, sans-serif; }
+.traffic-direction strong { font: 600 .98rem/1.35 var(--mono); overflow-wrap: anywhere; }
+.traffic-bar { display: flex; height: 5px; background: #e2e9e5; margin: 3px 0; }
+.traffic-key { display: flex; flex-wrap: wrap; gap: 0 9px; font: .75rem/1.45 system-ui, sans-serif; }
+.traffic-key span::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-end: 3px; background: var(--outcome); }
+.traffic-bar i { background: var(--outcome); }
+[data-outcome="valid"] { --outcome: #238163; }
+[data-outcome="ack"] { --outcome: #357fa4; }
+[data-outcome="no-ack"] { --outcome: #ab741d; }
+[data-outcome="error"] { --outcome: #b6493b; }
+@media (max-width: 45rem) {
+  .traffic-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .traffic-flow h4 { grid-column: 1 / -1; }
 }
-.traffic-table table {
-  width: max-content;
-  min-width: 100%;
-  font-variant-numeric: tabular-nums;
-}
-.traffic-table th,
-.traffic-table td {
-  position: static;
-  white-space: nowrap;
-  padding: 3px 8px;
-  font-size: 0.78rem;
-}
-.traffic-table td {
-  text-align: right;
-  font-family: var(--mono);
+@media (max-width: 30rem) {
+  .traffic-flow:has(.wide-count) { grid-template-columns: minmax(0, 1fr); }
 }
 .traffic-panel {
   margin: 8px 0;

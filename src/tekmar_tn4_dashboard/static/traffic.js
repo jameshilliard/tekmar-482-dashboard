@@ -1,13 +1,3 @@
-const labels = {
-  rx_valid: "RX valid",
-  rx_invalid: "RX invalid",
-  tx_attempts: "TX attempts",
-  tx_ack: "TX ACK",
-  tx_no_ack: "TX no ACK",
-  tx_failed: "TX failed",
-  rx_untracked: "RX untracked",
-  tx_unattributed: "TX unattributed",
-};
 const readers = new WeakMap(), active = new Map();
 const visible = panel => panel.isConnected && !document.hidden && !panel.closest("[hidden], dialog:not([open])");
 
@@ -31,24 +21,40 @@ const node = (tag, text) => {
   if (text != null) el.textContent = text;
   return el;
 };
-function table(rows, title) {
-  const wrap = node("div"),
-    t = node("table"),
-    header = t.createTHead().insertRow(),
-    body = t.createTBody();
-  wrap.className = "traffic-table";
-  const keys = Object.keys(labels).filter((k) =>
-    rows.some((r) => r[k] != null),
-  );
-  if (title) header.append(node("th", title));
-  for (const key of keys) header.append(node("th", labels[key]));
-  for (const r of rows) {
-    const tr = body.insertRow();
-    if (title) tr.append(node("th", r.label));
-    for (const key of keys)
-      tr.insertCell().textContent = BigInt(r[key]).toLocaleString();
+function direction(label, total, outcomes, subset, note) {
+  const group = node("section"), heading = node("h5", label), bar = node("div"), key = node("div");
+  group.className = "traffic-direction"; group.setAttribute("aria-label", label);
+  bar.className = "traffic-bar"; bar.setAttribute("aria-hidden", "true");
+  key.className = "traffic-key";
+  const value = node("strong", total.toLocaleString());
+  if (value.textContent.length > 16) value.className = "wide-count";
+  group.append(heading, value, bar, key);
+  for (const [name, value, style] of outcomes) {
+    if (value == null) continue;
+    const count = BigInt(value), item = node("span", name + " " + count.toLocaleString());
+    item.dataset.outcome = style; key.append(item);
+    if (total && count) {
+      const part = node("i");
+      part.dataset.outcome = style;
+      part.style.flexGrow = String(count * 10000n / total);
+      bar.append(part);
+    }
   }
-  wrap.append(t);
+  if (subset != null) group.append(node("small", BigInt(subset).toLocaleString() + " " + note));
+  return group;
+}
+function flows(rows) {
+  const wrap = node("div");
+  if (!rows.length) wrap.append(node("small", "No tracked devices"));
+  for (const r of rows) {
+    const flow = node("div"); flow.className = "traffic-flow";
+    if (r.label) flow.append(node("h4", r.label));
+    flow.append(direction("RX frames", BigInt(r.rx_valid) + BigInt(r.rx_invalid ?? 0),
+      [["Valid", r.rx_valid, "valid"], ["Invalid", r.rx_invalid, "error"]], r.rx_untracked, "untracked"),
+    direction("TX attempts", BigInt(r.tx_attempts), [["ACK", r.tx_ack, "ack"], ["No ACK", r.tx_no_ack, "no-ack"],
+      ["Failed", r.tx_failed, "error"]], r.tx_unattributed, "unattributed"));
+    wrap.append(flow);
+  }
   return wrap;
 }
 export function trafficPanel(path = null, nameFor = () => null) {
@@ -80,11 +86,10 @@ export function trafficPanel(path = null, nameFor = () => null) {
         result.replaceChildren(
           data == null
             ? node("small", "Path not tracked")
-            : table(
+            : flows(
                 path
-                  ? [data]
+                  ? [{...data, label: path.key}]
                   : data.map((r) => ({ ...r, label: "Bus " + r.port })),
-                path ? null : "Port",
               ),
         );
       } catch (err) {
@@ -106,7 +111,7 @@ export function trafficPanel(path = null, nameFor = () => null) {
         const rows = await fetchData("/api/traffic/devices", signal);
         if (signal.aborted) return;
         devices.replaceChildren(
-          table(
+          flows(
             rows.map((r) => {
               const key =
                 r.port +
@@ -116,7 +121,6 @@ export function trafficPanel(path = null, nameFor = () => null) {
                   .join(":");
               return { ...r, label: nameFor(key) || key };
             }),
-            "Native device",
           ),
         );
       } catch (err) {
