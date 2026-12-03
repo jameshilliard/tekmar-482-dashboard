@@ -112,8 +112,9 @@ device reply and cannot create a peer or update its settings.
 Click an endpoint or use **End device** to filter by a source or explicit
 destination. A bus-wide broadcast is not attributed to individual devices.
 Open a device icon for its observed native blocks, gateway settings and controls.
-Select a block or indexed instance to inspect the decoded values, support mask
-and original tN4 bytes. Opening the block inspector is passive. On a custom
+Select a block or indexed instance to see its payload bytes beside each decoded
+field, including supported slots and any unmapped bytes. The trace inspector
+shows the complete frame. Opening the block inspector is passive. On a custom
 gateway in Normal mode, **Refresh blocks** reads that route's identity, model
 candidates and previously observed blocks while tracing continues. The progress
 bar counts completed reads, not elapsed time. An empty mask is a reply; a

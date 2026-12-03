@@ -32,7 +32,7 @@ class Span(TypedDict):
 
 class Diagram(TypedDict):
     wire_hex: str
-    wire_format: NotRequired[Literal["tpck", "485", "raw", "tN4"]]
+    wire_format: NotRequired[Literal["tpck", "485", "raw"]]
     layout: list[Span]
     escapes: list[int]
 

@@ -33,7 +33,7 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
         self.key = self.feed.observe(self.identity, self.identity.decoded)
         self.reader = AsyncMock(spec=BridgeManagement)
 
-    def test_selectors_and_actual_native_bytes_without_transport_envelope(self) -> None:
+    def test_indexed_block_offsets_are_relative_to_the_payload(self) -> None:
         for s in ("02", "04"):
             sample = frame("430007" + s + "3412")
             self.feed.observe(sample, sample.decoded)
@@ -41,12 +41,51 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
             [r["selector"] for r in report_index(self.feed, self.key)], [None, 2, 4]
         )
         view = describe_report(sample)
-        self.assertEqual(view["wire_format"], "tN4")
-        self.assertEqual(bytes.fromhex(view["wire_hex"]), sample.body)
-        self.assertEqual(view["layout"][-1]["children"][-1]["end"], len(sample.body))
-        partial = describe_report(frame("6200ff 01000000 11223344"))
-        self.assertEqual(partial["quality"], "partial")
-        self.assertFalse(partial["escapes"])
+        self.assertEqual(view["payload_hex"], "430007043412")
+        self.assertEqual(
+            [(f["end"], f["label"]) for f in view["fields"]],
+            [
+                (2, "block id: 67 (LE)"),
+                (3, "Supported slots: 1, 2, 3"),
+                (4, "boiler number: 4"),
+                (6, "boiler hours: 4660 (LE)"),
+            ],
+        )
+
+    def test_mask_and_unmapped_fields_preserve_only_transmitted_bytes(self) -> None:
+        for raw, slots, tail, quality in (
+            ("520000", "none", [], "good"),
+            ("5200091122", "1, 4", [(4, "mapped"), (5, "mapped")], "good"),
+            (
+                "52000911000022",
+                "1, 4",
+                [(4, "mapped"), (5, "unused"), (6, "unused"), (7, "mapped")],
+                "good",
+            ),
+            ("520009110022", "1, 4", [(6, "unknown")], "partial"),
+            ("62000f1122", "1, 2, 3, 4", [(5, "invalid")], "error"),
+        ):
+            with self.subTest(raw=raw):
+                view = describe_report(frame(raw))
+                self.assertEqual(view["payload_hex"], raw)
+                self.assertEqual(view["quality"], quality)
+                self.assertEqual(
+                    view["fields"][1]["label"], "Supported slots: " + slots
+                )
+                self.assertEqual(
+                    [(f["end"], f["coverage"]) for f in view["fields"][2:]], tail
+                )
+
+    def test_thermostat_values_are_attached_to_their_bytes(self) -> None:
+        for raw, label, notes in (
+            ("0500012f", "wake: 74.3 °F", {}),
+            ("03000101", "mode setting: 1 · heat", {}),
+            ("1000012f", "monday: 07:50", {"event": "wake"}),
+        ):
+            with self.subTest(raw=raw):
+                view = describe_report(frame(raw))
+                self.assertEqual(view["fields"][-1]["label"], label)
+                self.assertEqual(view["notes"], notes)
 
     async def test_progress_and_unanswered_read_preserve_previous_sample(self) -> None:
         for sample in (frame("03000101"), frame("a8000101")):

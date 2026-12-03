@@ -56,12 +56,16 @@ def main() -> None:
             path = NativeAddress(0x13, 3)
             address = path.tha_address(1)
             assert address is not None
-            # An unfamiliar product with two observed blocks; no model expansion.
+            # An unfamiliar product; refresh only the three observed blocks.
             reports = {
                 b: NativeFrame(
                     1, 1, NativeMessage(0x2E7, path, bytes.fromhex(data)).to_bytes()
                 )
-                for b, data in [(0, "000007 563412"), (98, "6200ff 34120000 ff000000")]
+                for b, data in [
+                    (0, "000007 563412"),
+                    (5, "050001 2f"),
+                    (98, "6200ff 34120000 ff000000"),
+                ]
             }
             for frame in reports.values():
                 feed.observe(frame, frame.decoded)
@@ -101,14 +105,25 @@ def main() -> None:
                     page.goto(url)
                     page.locator(f'[data-device="tha:{address}"] button').first.click()
                     modal = page.locator("#detail")
+                    decode = modal.locator(".block-decode")
+                    modal.get_by_role("button", name="0x05", exact=False).click()
+                    setpoint = decode.get_by_role("row").filter(has_text="74.3 °F")
+                    expect(setpoint.get_by_role("cell").first).to_have_text("2F")
                     entry = modal.get_by_role("button", name="0x62", exact=False)
                     entry.click()
-                    expect(modal.locator(".block-decode .wire-byte")).to_have_count(
-                        len(reports[98].body)
+                    table = decode.get_by_role("table", name="Block 0x62 payload")
+                    expect(table.locator("tbody code")).to_have_text(
+                        ["62 00", "FF", "34 12 00 00", "FF", "00", "00", "00"]
                     )
-                    expect(modal.locator(".block-decode .packet")).to_have_class(
-                        "packet partial"
+                    expect(
+                        table.get_by_role("row").filter(has_text="4660").locator("code")
+                    ).to_have_text("34 12 00 00")
+                    expect(table.locator("tr.unknown")).to_have_count(4)
+                    expect(decode.locator(".payload-status")).to_have_text(
+                        "11 B · Partially decoded"
                     )
+                    expect(modal.locator(".frame-diagram")).to_have_count(0)
+                    assert table.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
                     assert not calls
                     modal.get_by_role("button", name="Refresh blocks").click()
                     expect(page.locator("#confirm")).to_be_visible()
@@ -117,16 +132,16 @@ def main() -> None:
                     expect(modal.get_by_role("progressbar")).to_have_attribute(
                         "value", "1"
                     )
-                    expect(modal.locator(".block-status")).to_contain_text("1 / 2")
+                    expect(modal.locator(".block-status")).to_contain_text("1 / 3")
                     if args.screenshots:
                         page.screenshot(path=args.screenshots / f"device-{width}.png")
                     assert modal.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
                     release.set()
                     expect(modal.locator(".block-status")).to_contain_text("Finished")
                     expect(entry).to_contain_text("No reply")
-                    assert calls == [0, 98] and not errors, (calls, errors)
+                    assert calls == [0, 5, 98] and not errors, (calls, errors)
                     print(
-                        f"{width}x{height}: blocks, native bytes, confirmation, live progress and stale result passed"
+                        f"{width}x{height}: payload bytes, field decodes, confirmation, live progress and stale result passed"
                     )
                 finally:
                     release.set()

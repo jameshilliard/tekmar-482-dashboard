@@ -563,11 +563,22 @@ def native_spans(
         if index >= len(raw):
             break
         if isinstance(field, Packed):
-            if field is SUPPORT:
-                used.add("support_mask")
             part = span(
                 raw[index : index + 1], field.label, "header" if index < 4 else "field"
             )
+            if field is SUPPORT:
+                used.add("support_mask")
+                slots = [
+                    str(i + 1)
+                    for i in range(len(field.groups))
+                    if raw[index] & (1 << i)
+                ]
+                supported = (
+                    f"all {len(slots)}"
+                    if len(slots) == len(field.groups)
+                    else ", ".join(slots)
+                )
+                part["label"] += ": " + (supported or "none")
             pos = 0
             bits: list[Bit] = []
             for spec in field.groups:
@@ -633,6 +644,14 @@ def native_spans(
                 name = name[:-4]
                 val = fields[name + "_f"]
                 used.add(name + "_f")
+            elif (
+                message.name in ("BlockReport", "BlockUpdate")
+                and name.endswith("_raw")
+                and name[:-4] in fields
+            ):
+                name = name[:-4]
+                val = fields[name]
+                used.add(name)
             unit = " °F" if name + "_f" in fields else ""
             label = (
                 name.replace("_", " ")

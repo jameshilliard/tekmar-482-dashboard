@@ -526,7 +526,8 @@ class ServerTests(unittest.TestCase):
         ) as action:
             self.assertEqual(client.get(url).json()["blocks"][0]["block"], 0x62)
             self.assertEqual(
-                client.get(url + "/98").json()["wire_hex"], sample.body.hex()
+                client.get(url + "/98").json()["payload_hex"],
+                sample.message.payload.hex(),
             )
             self.assertEqual(client.get(url + "/98?selector=1").status_code, 404)
             op = {"name": "refresh-blocks", "values": {"peer": key}}

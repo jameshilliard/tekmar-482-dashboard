@@ -1,5 +1,3 @@
-import { packet } from "./instruments.js";
-
 const make = (tag, cls, text) => {
   const el = document.createElement(tag);
   el.className = cls;
@@ -13,7 +11,7 @@ function namedFields(fields) {
   return Object.entries(fields).filter(([k]) =>
     !metadata.has(k) && !/^byte\d+_/.test(k) &&
     !((k + "_name") in fields) &&
-    !(k.endsWith("_raw") && (k.slice(0, -4) + "_f") in fields));
+    !(k.endsWith("_raw") && (k.slice(0, -4) in fields || (k.slice(0, -4) + "_f") in fields)));
 }
 const fieldName = (key) => key.replace(/_name$/, "").replace(/_f$/, " (°F)").replaceAll("_", " ");
 function summary(fields) {
@@ -26,6 +24,44 @@ async function get(url) {
   const response = await fetch(url);
   if (!response.ok) throw Error(response.status === 404 ? "No current report on this route." : "Block data unavailable.");
   return response.json();
+}
+
+function payloadDetail(id, view) {
+  const bytes = view.payload_hex.toUpperCase().match(/../g) || [];
+  const head = make("div", "block-head");
+  const quality = {good: "Decoded", partial: "Partially decoded", error: "Invalid"}[view.quality];
+  const status = make("small", "payload-status " + view.quality, bytes.length + " B · " + quality);
+  status.title = view.reason;
+  head.append(make("h4", "", "Block " + id), status);
+  const table = make("table", "payload-table");
+  table.setAttribute("aria-label", "Block " + id + " payload");
+  const header = table.createTHead().insertRow();
+  for (const text of ["Payload (hex)", "Decode"]) {
+    const th = make("th", "", text);
+    th.scope = "col";
+    header.append(th);
+  }
+  const body = table.createTBody();
+  let start = 0;
+  for (const field of view.fields) {
+    const row = body.insertRow();
+    row.className = field.coverage;
+    row.insertCell().append(make("code", "", bytes.slice(start, field.end).join(" ")));
+    const decode = row.insertCell();
+    decode.append(field.label);
+    if (field.coverage === "unknown") decode.append(make("small", "payload-flag", "Unmapped"));
+    start = field.end;
+  }
+  const detail = [head, table];
+  if (view.quality === "error") detail.push(make("p", "block-error", view.reason));
+  const notes = make("dl", "payload-notes");
+  for (const [key, value] of Object.entries(view.notes)) {
+    const pair = make("div", view.unknown_notes.includes(key) ? "unknown" : "");
+    pair.append(make("dt", "", fieldName(key)), make("dd", "", String(value).replaceAll("_", " ")));
+    notes.append(pair);
+  }
+  if (notes.childElementCount) detail.push(notes);
+  return detail;
 }
 
 export class DeviceBlocks {
@@ -161,18 +197,13 @@ export class DeviceBlocks {
 
   async select(id) {
     const row = this.index.get(id), token = ++this.detailNumber;
+    if (id !== this.selected) this.detail.textContent = "Loading payload…";
     this.selected = id;
     for (const [key, b] of this.buttons) b.setAttribute("aria-pressed", String(key === id));
     try {
       const view = await get(this.url + "/" + row.block + (row.selector == null ? "" : "?selector=" + row.selector));
       if (token !== this.detailNumber || !this.root.isConnected) return;
-      const head = make("div", "block-head");
-      head.append(make("h4", "", "Block " + id), make("code", "block-mask", "Support " + view.fields.support_mask));
-      const values = make("dl", "block-values");
-      for (const [k, v] of namedFields(view.fields)) {
-        values.append(make("dt", "", fieldName(k)), make("dd", "", String(v).replaceAll("_", " ")));
-      }
-      this.detail.replaceChildren(head, ...(values.childElementCount ? [values] : []), packet(view, true));
+      this.detail.replaceChildren(...payloadDetail(id, view));
     } catch (e) {
       if (token === this.detailNumber) this.detail.textContent = e.message;
     }

@@ -34,16 +34,23 @@ def ordered(keys: Iterable[BlockKey]) -> list[BlockKey]:
 
 def describe_report(frame: NativeFrame) -> Row:
     fields = frame.decoded
-    header, payload = native_spans(frame, fields)
+    _, payload = native_spans(frame, fields)
     quality, reason = native_quality(frame, fields, payload)
+    diagram = byte_diagram(frame.message.payload, payload["children"])
     return {
-        **byte_diagram(frame.body, [header, payload]),
-        "wire_format": "tN4",
-        "fields": fields,
+        "payload_hex": diagram["wire_hex"],
+        "fields": [
+            {
+                "end": part["end"],
+                "label": part["label"],
+                "coverage": part.get("coverage", "mapped"),
+            }
+            for part in diagram["layout"]
+        ],
+        "notes": payload.get("notes", {}),
+        "unknown_notes": payload.get("unknown_notes", []),
         "quality": quality,
         "reason": reason,
-        "layer": "tn4",
-        "name": "BlockReport",
     }
 
 
