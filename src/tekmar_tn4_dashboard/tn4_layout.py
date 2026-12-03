@@ -1,15 +1,18 @@
-"""Display provenance: byte order and packed fields for native reports."""
+"""Byte and bit spans for displaying tN4 messages."""
 
 from dataclasses import dataclass
 
-from tekmar_tn4 import NativeFrame, NativeMessage, StageCommand, fahrenheit_to_celsius
-from tekmar_tn4.native_payloads import block_fields, control_words
-from tekmar_tn4.native_payloads.codec import SETBACK
-from tekmar_tn4.native_payloads.layouts import (
+from tekmar_tn4 import StageCommand, Tn4Frame, Tn4Message, fahrenheit_to_celsius
+from tekmar_tn4.protocol.tn4 import HumidityObservation, TruncatedPayload
+from tekmar_tn4.protocol.tn4.payloads import block_fields, control_words
+from tekmar_tn4.protocol.tn4.payloads.codec import SETBACK
+from tekmar_tn4.protocol.tn4.payloads.layouts import (
     BLOCK_SELECTORS,
     FIXED_BLOCKS,
     SETPOINT_FIELDS,
 )
+from tekmar_tn4.protocol.tn4.payloads.observations import IDENTITY_FIELDS
+from tekmar_tn4.protocol.tn4.payloads.thermostat import HUMIDITY_STATUS
 
 from .wire_layout import Bit, Span, Values, group, span
 
@@ -286,18 +289,11 @@ SIMPLE: dict[str, tuple[Field, ...]] = {
 }
 
 
-def block_slots(block: int, mask: int, length: int, *, report: bool) -> list[Field]:
+def block_slots(block: int, mask: int, *, positional: bool = False) -> list[Field]:
     n = mask.bit_length()
-    if report and mask.bit_count() < length < n:
-        return []  # Neither packed nor positional; don't guess.
     layout = FIXED_BLOCKS.get(block, ())
     if block == 0:
-        layout = (
-            ("product_number", 3),
-            ("j_number", 2),
-            ("z_number", 1),
-            ("max_tn4_version", 1),
-        )
+        layout = tuple((f.name, f.width) for f in IDENTITY_FIELDS)
     elif names := control_words(block):
         layout = tuple((name, 2) for name in names)
     slots = [(name, width, byte) for name, width in layout for byte in range(width)]
@@ -312,36 +308,39 @@ def block_slots(block: int, mask: int, length: int, *, report: bool) -> list[Fie
                     result.append((name, width))
                     i += width
                     continue
-                result.append(f"{name} byte {byte + 1}/{width}")
+                label = f"{name} byte {byte + 1}/{width}"
+                result.append(
+                    Annotation(label, 1, (), unresolved=True) if block == 0 else label
+                )
             else:
                 result.append(next(iter(block_fields(block, i, 0))))
-        elif report and length >= n:
+        elif positional:
             result.append(f"Slot {i + 1} unsupported")
         i += 1
     return result
 
 
-def humidity_layout(raw: bytes, fields: Values) -> list[Field]:
-    def percent(label: str, key: str) -> Annotation:
+def humidity_layout(observation: HumidityObservation) -> list[Field]:
+    status = observation.status
+
+    def percent(label: str, key: str, raw: int, value: int | None) -> Annotation:
         value_key = key + "_percent"
-        value = fields.get(value_key)
-        unrecognized = value is None and key in fields
         if value is not None:
             label += f": {value}% RH"
-        elif unrecognized:
-            label += f": raw {fields[key]}"
-        return Annotation(label, 1, (key, value_key), unresolved=unrecognized)
+        else:
+            label += f": raw {raw}"
+        return Annotation(label, 1, (key, value_key), unresolved=value is None)
 
-    count = raw[0] if raw else 0
+    count = len(status.sensor_bytes)
     dewpoint = "Dew point"
-    if isinstance(value := fields.get("dewpoint_f"), (int, float)):
+    if (value := status.dewpoint_f) is not None:
         dewpoint += f": {value:g} °F / {round(fahrenheit_to_celsius(value), 1):g} °C"
-    elif "dewpoint_raw" in fields:
+    else:
         dewpoint += ": unavailable"
     parts: list[Field] = [
         Annotation(f"External sensor byte count: {count}", 1, ("count",)),
         flags("RH flags", ("Unmapped", 8, "flags")),
-        percent("Control RH", "control"),
+        percent("Control RH", "control", status.control_raw, status.relative_percent),
         Annotation(dewpoint + " (LE)", 2, ("dewpoint", "dewpoint_raw", "dewpoint_f")),
         "internal_sensor_raw",
     ]
@@ -354,25 +353,53 @@ def humidity_layout(raw: bytes, fields: Values) -> list[Field]:
                 unresolved=True,
             )
         )
-    parts.extend(
-        (
-            percent("Humidify target", "humidity_current_target"),
-            percent("Dehumidify target", "dehumidity_current_target"),
+    if status.humidify_target_raw is not None:
+        parts.append(
+            percent(
+                "Humidify target",
+                "humidity_current_target",
+                status.humidify_target_raw,
+                status.humidify_target_percent,
+            )
         )
-    )
-    if isinstance(extension := fields.get("extension_hex"), str) and extension:
+    if status.dehumidify_target_raw is not None:
+        parts.append(
+            percent(
+                "Dehumidify target",
+                "dehumidity_current_target",
+                status.dehumidify_target_raw,
+                status.dehumidify_target_percent,
+            )
+        )
+    if observation.extension:
         parts.append(
             Annotation(
-                "RH extension", len(extension) // 2, ("extension_hex",), unresolved=True
+                "RH extension",
+                len(observation.extension),
+                ("extension_hex",),
+                unresolved=True,
             )
         )
     return parts
 
 
-def payload_layout(message: NativeMessage, fields: Values) -> list[Field]:
+def payload_layout(message: Tn4Message, fields: Values) -> list[Field]:
     msg, raw = message.name, message.payload
-    if msg == "RHReport":
-        return humidity_layout(raw, fields)
+    if isinstance(message.observation, HumidityObservation):
+        return humidity_layout(message.observation)
+    if message.message_id == HUMIDITY_STATUS and isinstance(
+        message.observation, TruncatedPayload
+    ):
+        missing = message.observation
+        received: list[Field] = (
+            [Annotation("Received RH prefix", missing.offset, ())]
+            if missing.offset
+            else []
+        )
+        return [
+            *received,
+            Annotation("Incomplete RH field", missing.required - missing.offset, ()),
+        ]
     if msg == "RHQuery" and "direct_node_selector" in fields:
         return [*SIMPLE[msg], ("direct_node_selector", 4)]
     if msg == "BlockRequest":
@@ -389,14 +416,24 @@ def payload_layout(message: NativeMessage, fields: Values) -> list[Field]:
     if message.message_id in StageCommand:
         return ["target_subnet", STAGE_OUTPUT, ("target_nodes_mask", 3)]
     if msg in ("BlockReport", "BlockUpdate"):
-        if msg == "BlockReport" and len(raw) >= 3:
-            return [
-                ("block_id", 2),
-                SUPPORT,
-                *block_slots(
-                    int.from_bytes(raw[:2], "little"), raw[2], len(raw) - 3, report=True
-                ),
-            ]
+        if msg == "BlockReport" and (header := message.block_report) is not None:
+            slots = message.block_slots
+            block_fields: list[Field] = [("block_id", 2), SUPPORT]
+            if slots is not None:
+                block_fields.extend(
+                    block_slots(
+                        header.block_id,
+                        header.support_mask,
+                        positional=slots.positional,
+                    )
+                )
+            elif isinstance(message.observation, TruncatedPayload):
+                block_fields.append(
+                    Annotation(
+                        "Incomplete block slots", header.support_mask.bit_count(), ()
+                    )
+                )
+            return block_fields
         if msg == "BlockUpdate" and len(raw) >= 4:
             return [
                 "target_subnet",
@@ -405,8 +442,6 @@ def payload_layout(message: NativeMessage, fields: Values) -> list[Field]:
                 *block_slots(
                     int.from_bytes(raw[2:4], "little"),
                     (1 << min(8, len(raw) - 4)) - 1,
-                    len(raw) - 4,
-                    report=False,
                 ),
             ]
     if msg == "AirGroupMemberStatus":
@@ -536,12 +571,12 @@ def payload_layout(message: NativeMessage, fields: Values) -> list[Field]:
     return list(SIMPLE.get(msg or "", ()))
 
 
-def native_spans(
-    frame: NativeFrame | NativeMessage, fields: Values, *, expand_slot_mask: bool = True
+def tn4_spans(
+    frame: Tn4Frame | Tn4Message, fields: Values, *, expand_slot_mask: bool = True
 ) -> tuple[Span, Span]:
-    message = frame.message if isinstance(frame, NativeFrame) else frame
+    message = frame.message if isinstance(frame, Tn4Frame) else frame
     named_values = _NAMED_VALUES.get(message.name or "", set())
-    raw = frame.body if isinstance(frame, NativeFrame) else message.to_bytes()
+    raw = frame.body if isinstance(frame, Tn4Frame) else message.to_bytes()
     used: set[str] = set()
     header = [
         flags("Priority / message", ("Message ID [9:4]", 6), ("Priority", 2)),

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 import aiosqlite
 from fastapi.testclient import TestClient
 from tekmar_tn4 import CaptureGap, GatewayEndpoint, GatewayTraceGap, Packet
+from tekmar_tn4.protocol.tn4 import Tn4Address, Tn4Frame, Tn4Message
 
 from tekmar_tn4_dashboard.app import create_app
 from tekmar_tn4_dashboard.feed import Feed, Row
@@ -326,8 +327,9 @@ class McpHttpTests(unittest.TestCase):
 
     def test_device_pages_and_precise_error_counts_are_cached(self) -> None:
         client, gateway = self.server()
-        device = {"key": "1:01:02", "port": 1, "values": {"0x001": {}, "0x002": {}}}
-        gateway.feed.peers[device["key"]] = device
+        for mid in (1, 2):
+            message = Tn4Message(mid, Tn4Address(1, 2), b"")
+            gateway.feed.observe(Tn4Frame(1, mid, message.to_bytes()))
         gateway.feed.inventory[23] = {"key": "tha:23", "port": 2, "address": 23}
         gateway.feed.counters["example"] = {
             "source": "port_1",

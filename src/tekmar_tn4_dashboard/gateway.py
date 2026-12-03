@@ -22,19 +22,19 @@ from tekmar_tn4 import (
     FirmwareTarget,
     GatewayEndpoint,
     GatewayTraceGap,
-    NativeFrame,
     NormalTrace,
     Packet,
     ProtocolError,
     StockFirmwareError,
     TekmarTn4Client,
+    Tn4Frame,
     TrafficCounters,
     TrpcCommand,
     TrpcMethod,
     TrpcPacket,
     TrpcService,
 )
-from tekmar_tn4.packet import TYPE_TN4
+from tekmar_tn4.protocol.packet import TYPE_TN4
 from tekmar_tn4.raw import InvalidCapture
 from tekmar_tn4.wire_trace import observe_bridge_packets
 
@@ -42,10 +42,11 @@ from . import operations
 from .compat import Compatibility
 from .device_blocks import refresh_blocks
 from .devices import Inventory
-from .feed import Feed, Row, data
+from .feed import Feed, Row
 from .firmware_watch import managed_gateway
 from .frame_renderer import FrameRenderer
 from .identity import identify_sources
+from .presentation import data
 
 
 class Gateway(FrameRenderer):
@@ -392,7 +393,7 @@ class Gateway(FrameRenderer):
                 self._capture_gap(Packet(TYPE_TN4, body), record)
             elif isinstance(record, CaptureGap):
                 self.feed.gap(record)
-            elif isinstance(record, NativeFrame):
+            elif isinstance(record, Tn4Frame):
                 prefix = bytes((0, record.port)) + record.timestamp_ms.to_bytes(
                     4, "little"
                 )

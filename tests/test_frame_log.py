@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import aiosqlite
 from tekmar_tn4 import Packet
-from tekmar_tn4.packet import TYPE_NORMAL_TRACE, TYPE_TN4
+from tekmar_tn4.protocol.packet import TYPE_NORMAL_TRACE, TYPE_TN4
 
 from tekmar_tn4_dashboard.feed import Feed
 from tekmar_tn4_dashboard.frame_log import FrameLog, FrameRange, Row
@@ -279,6 +279,37 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
                 ):
                     self.assertEqual(result.get(k), row.get(k), k)
         self.assertEqual(stored[2]["quality"], "error")
+
+    async def test_tn4_observations_replay_with_identical_fields_and_spans(
+        self,
+    ) -> None:
+        cases = (
+            ("6e700047 000027 563412 00", "good"),  # Sparse identity
+            ("6e700046 000041 aa bb cc", "partial"),  # Ambiguous slots
+            ("6e700044 000007 aa", "error"),  # Missing slot bytes
+            ("7230004b 02 a5 30 3412 28 81 82 20 45 fe", "partial"),
+        )
+        feed = Feed()
+        async with FrameLog(self.path) as archive:
+            feed.frame_log = archive
+            renderer = FrameRenderer(feed, observe_devices=False)
+            for body, _ in cases:
+                renderer._wire(
+                    Packet(TYPE_NORMAL_TRACE, bytes(6) + bytes.fromhex(body) + b"\x01"),
+                    False,
+                )
+        async with FrameLog(self.path, read_only=True) as reader:
+            saved = (await reader.page(FrameRange(), 10))["records"]
+        replay = ReplayDecoder()
+        for (wire, quality), live, archived in zip(
+            cases, feed.events, saved, strict=True
+        ):
+            with self.subTest(wire=wire):
+                result = replay.replay(archived)
+                self.assertEqual(result["quality"], quality)
+                self.assertEqual(result["hex"], bytes.fromhex(wire).hex())
+                for key in ("fields", "reason", "layout", "endpoints", "wire_hex"):
+                    self.assertEqual(result[key], live[key], key)
 
     async def test_historical_485_data_envelopes_remain_replayable(self) -> None:
         wire = "ca0c010002020000007d7041c28020a135"

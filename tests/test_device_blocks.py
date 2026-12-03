@@ -4,11 +4,11 @@ from unittest.mock import AsyncMock
 
 from tekmar_tn4 import (
     BridgeManagement,
-    NativeAddress,
     NativeBlockBatch,
-    NativeBlockQuery,
-    NativeFrame,
-    NativeMessage,
+    Tn4Address,
+    Tn4BlockQuery,
+    Tn4Frame,
+    Tn4Message,
     TxResult,
     TxStatus,
 )
@@ -21,22 +21,22 @@ from tekmar_tn4_dashboard.device_blocks import (
 from tekmar_tn4_dashboard.feed import Feed, Row
 
 
-def frame(payload: str, tick: int = 1) -> NativeFrame:
-    message = NativeMessage(0x2E7, NativeAddress(0x23, 5), bytes.fromhex(payload))
-    return NativeFrame(1, tick, message.to_bytes())
+def frame(payload: str, tick: int = 1) -> Tn4Frame:
+    message = Tn4Message(0x2E7, Tn4Address(0x23, 5), bytes.fromhex(payload))
+    return Tn4Frame(1, tick, message.to_bytes())
 
 
 class InspectorTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.feed = Feed()
         self.identity = frame("000007 56 34 12")
-        self.key = self.feed.observe(self.identity, self.identity.decoded)
+        self.key = self.feed.observe(self.identity)
         self.reader = AsyncMock(spec=BridgeManagement)
 
     def test_indexed_block_offsets_are_relative_to_the_payload(self) -> None:
         for s in ("02", "04"):
             sample = frame("430007" + s + "3412")
-            self.feed.observe(sample, sample.decoded)
+            self.feed.observe(sample)
         reports = report_index(self.feed, self.key)
         self.assertEqual(
             [(r["block"], r["selector"], r["payload_hex"]) for r in reports],
@@ -99,9 +99,9 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
         self.feed.reset_sources()
         # Timer 033 has four separate weekly schedule instances.
         identity = frame("00003f " + (101103).to_bytes(3, "little").hex() + " 950400")
-        self.feed.observe(identity, identity.decoded)
+        self.feed.observe(identity)
         report = frame("380007 022f30")
-        self.feed.observe(report, report.decoded)
+        self.feed.observe(report)
         rows = report_index(self.feed, self.key)
         self.assertNotIn(5, [row["block"] for row in rows])
         schedules = [row for row in rows if row["block"] == 0x38]
@@ -114,37 +114,40 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
     def test_unanswered_candidate_is_not_an_empty_report(self) -> None:
         self.feed.reset_sources()
         identity = frame("00003f a08f01 9e0400")
-        self.feed.observe(identity, identity.decoded)
+        self.feed.observe(identity)
 
         def heat_row() -> Row:
             return next(r for r in report_index(self.feed, self.key) if r["block"] == 5)
 
         self.assertNotIn("payload_hex", heat_row())
-        self.feed.block_unanswered(self.key, "0x05")
+        peer = self.feed.tn4_peer(self.key)
+        assert peer is not None
+        self.feed.block_unanswered(peer, (5, None))
         self.assertEqual(heat_row()["no_reply"], True)
         self.assertNotIn("layout", heat_row())
         sample = frame("050000", 2)
-        self.feed.observe(sample, sample.decoded)
+        self.feed.observe(sample)
         self.assertEqual(heat_row()["payload_hex"], "050000")
         self.assertNotIn("no_reply", heat_row())
-        self.feed.block_unanswered(self.key, "0x05")
-        before = self.feed.peers[self.key]["block_version"]
-        self.feed.remember_block(self.key, sample, sample.decoded)
+        self.feed.block_unanswered(peer, (5, None))
+        before = peer.block_version
+        self.feed.remember_block(peer, sample)
         self.assertTrue(heat_row()["no_reply"])
         latest = frame("050000", 3)
-        self.feed.observe(latest, latest.decoded)
-        self.assertGreater(self.feed.peers[self.key]["block_version"], before)
+        self.feed.observe(latest)
+        self.assertGreater(peer.block_version, before)
         self.assertNotIn("no_reply", heat_row())
 
     async def test_progress_and_unanswered_read_preserve_previous_sample(self) -> None:
         for sample in (frame("03000101"), frame("a8000101")):
-            self.feed.observe(sample, sample.decoded)
-        peer = self.feed.peers[self.key]
-        before = peer["count"]
+            self.feed.observe(sample)
+        peer = self.feed.tn4_peer(self.key)
+        assert peer is not None
+        before = peer.count
         pending, release = asyncio.Event(), asyncio.Event()
 
         async def read(
-            port: int, query: NativeBlockQuery, **kwargs: object
+            port: int, query: Tn4BlockQuery, **kwargs: object
         ) -> NativeBlockBatch:
             self.assertEqual(query.target, self.identity.message.source)
             if query.block_id == 3:
@@ -171,9 +174,13 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
             (done["phase"], done["completed"], done["missing"], done["empty"]),
             ("complete", 3, ["0x03"], 1),
         )
-        self.assertEqual(peer["count"], before)
-        self.assertEqual(peer["blocks"]["0x03"]["support_mask"], "0x01")
-        self.assertEqual(peer["blocks"]["0xa8"]["support_mask"], "0x00")
+        self.assertEqual(peer.count, before)
+        self.assertEqual(
+            peer.details(self.feed.tn4_state)["blocks"]["0x03"]["support_mask"], "0x01"
+        )
+        self.assertEqual(
+            peer.details(self.feed.tn4_state)["blocks"]["0xa8"]["support_mask"], "0x00"
+        )
         self.feed.block_refresh = None
         old = next(r for r in report_index(self.feed, self.key) if r["block"] == 3)
         self.assertTrue(old["no_reply"])
@@ -181,9 +188,9 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_delivery_failure_stops_further_reads(self) -> None:
         reading = frame("a8000101")
-        self.feed.observe(reading, reading.decoded)
+        self.feed.observe(reading)
         self.reader.read_block_group.return_value = NativeBlockBatch(
-            1, NativeBlockQuery(self.identity.message.source, 0), None, ()
+            1, Tn4BlockQuery(self.identity.message.source, 0), None, ()
         )
         with self.assertRaisesRegex(RuntimeError, "did not complete"):
             await refresh_blocks(self.feed, self.reader, self.key)
@@ -194,10 +201,10 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         async def replace(
-            port: int, query: NativeBlockQuery, **kwargs: object
+            port: int, query: Tn4BlockQuery, **kwargs: object
         ) -> NativeBlockBatch:
             self.feed.reset_sources()
-            self.feed.observe(self.identity, self.identity.decoded)
+            self.feed.observe(self.identity)
             return NativeBlockBatch(
                 port, query, TxResult(port, TxStatus.ACK), (self.identity,)
             )

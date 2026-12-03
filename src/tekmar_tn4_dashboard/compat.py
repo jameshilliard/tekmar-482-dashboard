@@ -22,8 +22,8 @@ from tekmar_tn4 import (
     TrpcPacket,
     TrpcService,
 )
-from tekmar_tn4.packet import TYPE_TRPC
-from tekmar_tn4.trpc import method_spec
+from tekmar_tn4.protocol.packet import TYPE_TRPC
+from tekmar_tn4.protocol.trpc import method_spec
 
 from .client_trace import ClientTrace, Hint
 

@@ -3,9 +3,10 @@
 import asyncio
 from collections.abc import Iterable
 
-from tekmar_tn4 import BridgeManagement, NativePath, ProtocolError
+from tekmar_tn4 import BridgeManagement, ProtocolError, Tn4Path
 
 from .feed import Feed
+from .peers import Tn4Peer
 
 RETRY_SECONDS = (0, 15, 60)
 
@@ -13,22 +14,23 @@ RETRY_SECONDS = (0, 15, 60)
 async def identify_sources(
     feed: Feed, manager: BridgeManagement, ports: Iterable[int]
 ) -> None:
-    attempts: dict[NativePath, tuple[int, float]] = {}
+    attempts: dict[Tn4Path, tuple[int, float]] = {}
     loop = asyncio.get_running_loop()
     while True:
         for port in ports:
             # New observations outrank unanswered retries on the same bus.
             candidates = []
             for p in feed.peers.values():
-                if p.get("port") != port or not p.get("node") or p.get("model"):
-                    continue
-                ident = p.get("identity") or {}
                 if (
-                    ident.get("product_number") is not None
-                    and ident.get("j_number") is not None
+                    not isinstance(p, Tn4Peer)
+                    or p.path.port != port
+                    or not p.path.node
+                    or p.model
                 ):
+                    continue
+                if p.identity is not None and p.identity.j_number is not None:
                     continue  # Unknown product, but its identity is already on record.
-                path = NativePath(port, p["subnet"], p["node"])
+                path = p.path
                 count, sent = attempts.get(path, (0, 0.0))
                 if (
                     count < len(RETRY_SECONDS)

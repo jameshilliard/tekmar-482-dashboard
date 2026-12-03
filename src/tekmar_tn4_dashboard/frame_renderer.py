@@ -7,26 +7,27 @@ from typing import Any
 
 from tekmar_tn4 import (
     GatewayTraceGap,
-    NativeFrame,
     Packet,
     ProtocolError,
     RxFlag,
     Stock485Record,
+    Tn4Frame,
     TraceRx,
     TraceTx,
     TrpcPacket,
     TrpcService,
 )
 from tekmar_tn4.normal_trace import TracePacket
-from tekmar_tn4.packet import TYPE_NORMAL_TRACE, TYPE_TN4, TYPE_TRPC
+from tekmar_tn4.protocol.packet import TYPE_NORMAL_TRACE, TYPE_TN4, TYPE_TRPC
+from tekmar_tn4.protocol.tpck import TpckParser
 from tekmar_tn4.raw import InvalidCapture, PortError, TxResult, decode_raw_packet
-from tekmar_tn4.tpck import TpckParser
 
 from .devices import Inventory
-from .endpoints import native_endpoints, trpc_endpoints
-from .feed import Feed, Row, data
-from .native_layout import native_spans
-from .trace_view import native_quality, trpc_view
+from .endpoints import tn4_endpoints, trpc_endpoints
+from .feed import Feed, Row
+from .presentation import data
+from .tn4_layout import tn4_spans
+from .trace_view import tn4_quality, trpc_view
 from .wire_layout import Span, diagram, field, group, opaque
 
 
@@ -43,7 +44,7 @@ class FrameRenderer:
     def _native(
         self,
         packet: Packet,
-        frame: NativeFrame,
+        frame: Tn4Frame,
         direction: str,
         *,
         observed: bool,
@@ -53,7 +54,7 @@ class FrameRenderer:
     ) -> None:
         decoded = frame.decoded
         key = (
-            self.feed.observe(frame, decoded)
+            self.feed.observe(frame)
             if self.observe_devices and observed and frame.usable_for_state
             else None
         )
@@ -63,8 +64,8 @@ class FrameRenderer:
             "SetpointStatus",
         }:
             self.inventory.observed_device(key)
-        header, payload = native_spans(frame, decoded)
-        quality, why = native_quality(frame, decoded, payload)
+        header, payload = tn4_spans(frame, decoded)
+        quality, why = tn4_quality(frame, decoded, payload)
         if frame.rx_flags is not None:
             extended = packet.type == TYPE_TN4
             if extended and frame.rx_flags & RxFlag.LOCAL_ECHO:
@@ -116,7 +117,7 @@ class FrameRenderer:
             peer=key,
             hex=frame.body.hex(),
             fields=decoded,
-            endpoints=native_endpoints(frame, decoded, received=direction == "rx"),
+            endpoints=tn4_endpoints(frame, received=direction == "rx"),
             quality=quality,
             reason=why,
             **diagram(
@@ -260,7 +261,7 @@ class FrameRenderer:
                         raise ValueError("Raw Send must include a zero timestamp")
                     self._native(
                         packet,
-                        NativeFrame(port, 0, raw[6:]),
+                        Tn4Frame(port, 0, raw[6:]),
                         direction,
                         observed=False,
                         prefix=[
@@ -273,7 +274,7 @@ class FrameRenderer:
                     return  # Delivered once by the stream, which also accounts for gaps.
                 if not tx:
                     record = decode_raw_packet(packet)
-                    if isinstance(record, NativeFrame):
+                    if isinstance(record, Tn4Frame):
                         self._native(
                             packet,
                             record,
@@ -434,8 +435,8 @@ class ReplayDecoder(FrameRenderer):
         """Decode previously recorded host envelopes without feeding them back into capture."""
         message = record.message
         fields = message.decoded
-        header, payload = native_spans(message, fields)
-        quality, reason = native_quality(message, fields, payload)
+        header, payload = tn4_spans(message, fields)
+        quality, reason = tn4_quality(message, fields, payload)
         prefix = group(
             "485 UART record",
             [

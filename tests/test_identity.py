@@ -2,10 +2,11 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from tekmar_tn4 import NativePath
+from tekmar_tn4 import DeviceIdentity, Tn4Path
 
 from tekmar_tn4_dashboard.feed import Feed
 from tekmar_tn4_dashboard.identity import identify_sources
+from tekmar_tn4_dashboard.peers import Tn4Peer, TrpcPeer
 
 
 class IdentityTests(unittest.IsolatedAsyncioTestCase):
@@ -19,12 +20,12 @@ class IdentityTests(unittest.IsolatedAsyncioTestCase):
             ("known", 1, 6, "example"),
             ("unaddressable", 1, 0, None),
         ]:
-            feed.peers[key] = {
-                "port": port,
-                "subnet": 0x42,
-                "node": node,
-                "model": model,
-            }
+            feed.peers[key] = Tn4Peer(
+                key=key,
+                path=Tn4Path(port, 0x42, node),
+                identity=DeviceIdentity(105102, 1222, 1, None) if model else None,
+            )
+        feed.peers["tha:3"] = TrpcPeer(key="tha:3", address=3)
         manager = AsyncMock()
         with patch(
             "tekmar_tn4_dashboard.identity.asyncio.sleep",
@@ -32,5 +33,5 @@ class IdentityTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(asyncio.CancelledError):
                 await identify_sources(feed, manager, (1,))
-        manager.request_identity.assert_awaited_once_with(NativePath(1, 0x42, 31))
-        self.assertIsNone(feed.peers["master"]["model"])
+        manager.request_identity.assert_awaited_once_with(Tn4Path(1, 0x42, 31))
+        self.assertIsNone(feed.peer_details(feed.peers["master"])["model"])

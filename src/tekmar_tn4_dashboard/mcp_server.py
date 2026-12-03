@@ -32,6 +32,7 @@ from .mcp_schema import (
     Quality,
     StartTime,
 )
+from .peers import TrpcPeer
 from .viewfinder import viewfinder_tools
 
 _READ_ONLY = ToolAnnotations(
@@ -281,9 +282,12 @@ def diagnostics_server(feed: Feed, pins: FramePins | None = None) -> MCPServer:
 
     def records() -> Iterator[Row]:
         yield from feed.inventory.values()
-        for key, peer in feed.peers.items():
-            if not key.startswith("tha:") or peer["address"] not in feed.inventory:
-                yield peer
+        for peer in feed.peers.values():
+            if isinstance(peer, TrpcPeer):
+                if peer.address not in feed.inventory:
+                    yield dict(peer.reading())
+            else:
+                yield dict(peer.summary())
 
     @mcp.tool(title="List observed devices and bus sources", annotations=_READ_ONLY)
     async def list_devices(
@@ -338,11 +342,15 @@ def diagnostics_server(feed: Feed, pins: FramePins | None = None) -> MCPServer:
 
         Readings and configuration page the report/block map with next_after_report.
         """
+        row = None
         if key.lower().startswith("tha:"):
             address = int(key[4:])
-            row = feed.inventory.get(address) or feed.peers.get(f"tha:{address}")
+            row = feed.inventory.get(address)
+            key = f"tha:{address}"
         else:
-            row = feed.peers.get(key.upper())
+            key = key.upper()
+        if row is None and (peer := feed.peers.get(key)) is not None:
+            row = feed.peer_details(peer)
         if row is None:
             return {"key": key, "found": False}
         detail = {k: row[k] for k in _DEVICE_SECTIONS.get(section, ()) if k in row}

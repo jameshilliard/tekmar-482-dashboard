@@ -26,7 +26,8 @@ from tekmar_tn4 import (
 from tekmar_tn4.state import MessageApplyResult
 from tekmar_tn4.units import degh_to_fahrenheit
 
-from .feed import Feed, Row, data
+from .feed import Feed, Row
+from .presentation import data
 
 _RETRY_INITIAL = 2
 _RETRY_MAX = 60

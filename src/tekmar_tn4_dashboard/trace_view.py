@@ -11,19 +11,20 @@ from tekmar_tn4 import (
     FailureReason,
     FirmwareInfo,
     GatewayErrorCounter,
-    NativeAddress,
-    NativeFrame,
-    NativeMessage,
     Packet,
     ProtocolError,
+    Tn4Address,
+    Tn4Frame,
+    Tn4Message,
     TrpcMethod,
     TrpcPacket,
     TrpcService,
 )
 from tekmar_tn4.management import BridgeMethod
-from tekmar_tn4.trpc import method_spec
+from tekmar_tn4.protocol.tn4 import assess_observation
+from tekmar_tn4.protocol.trpc import method_spec
 
-from .native_layout import native_spans
+from .tn4_layout import tn4_spans
 from .wire_layout import Span, Values, group, span
 
 _BLOCK_SELECTOR = [
@@ -174,17 +175,13 @@ def management_fields(message: TrpcPacket) -> list[tuple[int, str]] | None:
     return [] if not body else None
 
 
-def native_quality(
-    frame: NativeFrame | NativeMessage, meaning: Values, payload: Span
+def tn4_quality(
+    frame: Tn4Frame | Tn4Message, meaning: Values, payload: Span
 ) -> tuple[str, str]:
-    message = frame.message if isinstance(frame, NativeFrame) else frame
-    if "truncated" in meaning:
-        return (
-            "error",
-            f"Truncated {message.name or 'native'} payload: {meaning['truncated']}",
-        )
-    if message.name is None:
-        return "partial", f"Unrecognized native message ID 0x{message.message_id:03X}"
+    message = frame.message if isinstance(frame, Tn4Frame) else frame
+    assessment = assess_observation(message.observation)
+    if assessment is not None:
+        return assessment.quality.value, assessment.reason
     if any(
         ("reserved" in k and v not in (0, "0", "0x00"))
         or any(tag in k for tag in ("extension_hex", "unknown", "opaque", "unresolved"))
@@ -273,13 +270,13 @@ def trpc_quality(
 
 def embedded_frame(port: int, part: bytes) -> Span:
     try:
-        frame = NativeFrame(port, 0, part)
+        frame = Tn4Frame(port, 0, part)
     except ValueError:
         return {**span(part, "Invalid native frame", "field"), "coverage": "invalid"}
     meaning = frame.decoded
-    header, payload = native_spans(frame, meaning)
+    header, payload = tn4_spans(frame, meaning)
     item = group("Native frame", [header, payload])
-    quality, _ = native_quality(frame, meaning, payload)
+    quality, _ = tn4_quality(frame, meaning, payload)
     if quality != "good":
         item["coverage"] = "invalid" if quality == "error" else "unknown"
     return item
@@ -312,8 +309,8 @@ def announcement_spans(message: TrpcPacket) -> list[Span] | None:
         return None
     native_id = int.from_bytes(data[1:3], "little")
     try:
-        msg = NativeMessage(native_id, NativeAddress(0, 0), data[3:])
-        frame = NativeFrame(data[0], 0, msg.to_bytes())
+        msg = Tn4Message(native_id, Tn4Address(0, 0), data[3:])
+        frame = Tn4Frame(data[0], 0, msg.to_bytes())
     except ValueError:
         return None
     result = [
@@ -326,8 +323,8 @@ def announcement_spans(message: TrpcPacket) -> list[Span] | None:
     ]
     # The UART carries the announcement data, not a native frame header.
     meaning = frame.decoded
-    _, payload = native_spans(frame, meaning)
-    quality, _ = native_quality(frame, meaning, payload)
+    _, payload = tn4_spans(frame, meaning)
+    quality, _ = tn4_quality(frame, meaning, payload)
     if quality != "good":
         annotated = payload if msg.payload else result[-1]
         annotated["coverage"] = "invalid" if quality == "error" else "unknown"

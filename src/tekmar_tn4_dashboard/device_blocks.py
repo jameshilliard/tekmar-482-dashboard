@@ -7,24 +7,23 @@ from collections.abc import Iterable
 from functools import lru_cache
 
 from tekmar_tn4 import (
+    DeviceIdentity,
     DeviceValue,
     FloorLimit,
-    NativeAddress,
-    NativeBlockQuery,
-    NativeIdentity,
-    NativeMessage,
-    NativePath,
     NativeReader,
     OperatingPolicyBlock,
     RoomLimit,
     SnowmeltBlock,
+    Tn4Address,
+    Tn4BlockQuery,
+    Tn4Message,
     WritableBlock,
 )
 from tekmar_tn4.constants import DEFAULT_BLOCK_TIMEOUT
-from tekmar_tn4.native import BlockKey
-from tekmar_tn4.native_identity import check_identity
-from tekmar_tn4.native_payloads import sensors
-from tekmar_tn4.native_payloads.layouts import (
+from tekmar_tn4.devices.identity import check_identity
+from tekmar_tn4.protocol.tn4 import BlockKey
+from tekmar_tn4.protocol.tn4.payloads import sensors
+from tekmar_tn4.protocol.tn4.payloads.layouts import (
     BLOCK_SELECTORS,
     FILTER_DATA,
     LOCAL_SCHEDULE_OVERRIDE,
@@ -32,16 +31,17 @@ from tekmar_tn4.native_payloads.layouts import (
     RELAY_STATUS,
     LinkCounterBlock,
 )
-from tekmar_tn4.native_payloads.products import (
+from tekmar_tn4.protocol.tn4.payloads.products import (
     AVAILABILITY_FIELDS,
     NativeProduct,
     block_selectors,
     identify_product,
 )
 
-from .feed import MAX_BLOCK_SAMPLES, Feed, Row, block_label
-from .native_layout import native_spans
-from .trace_view import native_quality
+from .feed import MAX_BLOCK_SAMPLES, Feed, Row
+from .peers import Tn4Peer, block_label
+from .tn4_layout import tn4_spans
+from .trace_view import tn4_quality
 from .wire_layout import byte_diagram
 
 BLOCK_TITLES = {
@@ -104,11 +104,11 @@ def ordered(keys: Iterable[BlockKey]) -> list[BlockKey]:
 
 
 @lru_cache(maxsize=MAX_BLOCK_SAMPLES)
-def describe_report(message: NativeMessage) -> Row:
+def describe_report(message: Tn4Message) -> Row:
     """Reuse unchanged payload diagrams when one field in the device list changes."""
     fields = message.decoded
-    _, payload = native_spans(message, fields, expand_slot_mask=False)
-    quality, reason = native_quality(message, fields, payload)
+    _, payload = tn4_spans(message, fields, expand_slot_mask=False)
+    quality, reason = tn4_quality(message, fields, payload)
     diagram = byte_diagram(message.payload, [payload])
     return {
         "payload_hex": diagram["wire_hex"],
@@ -132,48 +132,43 @@ def thermostat_model_blocks(model: str) -> list[Row]:
 
 
 def report_index(feed: Feed, key: str) -> list[Row]:
-    peer = feed.peers[key]
-    samples = feed.block_frames.get(key, {})
+    peer = feed.tn4_peer(key)
+    if peer is None:
+        return []
+    samples = peer.blocks
     keys = set(samples)
-    if peer["node"]:
-        path = NativePath(peer["port"], peer["subnet"], peer["node"])
-        keys.update(_plan(feed, key, path, feed.native.identity(path)))
-    unanswered = peer.get("unanswered_blocks", {})
+    if peer.path.node:
+        keys.update(_plan(feed, peer, peer.identity))
+    unanswered = peer.unanswered
     rows = []
     for k in ordered(keys):
         row = _entry(*k)
         if sample := samples.get(k):
             row.update(describe_report(sample.message))
-        if block_label(k) in unanswered:
+        if k in unanswered:
             row["no_reply"] = True
         rows.append(row)
     return rows
 
 
-def _plan(
-    feed: Feed, key: str, path: NativePath, identity: NativeIdentity | None
-) -> list[BlockKey]:
-    samples = feed.block_frames.get(key, {})
+def _plan(feed: Feed, peer: Tn4Peer, identity: DeviceIdentity | None) -> list[BlockKey]:
+    samples = peer.blocks
     keys: set[BlockKey] = {(0, None)}
-    for k in samples:
-        fields = feed.peers[key]["blocks"][block_label(k)]
-        if (
-            (k[0] not in BLOCK_SELECTORS or k[1] is not None)
-            and "truncated" not in fields
-            and fields.get("block_layout") != "ambiguous"
-        ):
+    for k, frame in samples.items():
+        slots = frame.message.block_slots
+        if slots is not None and slots.header.identifiable:
             keys.add(k)
     product = identity.product if identity else None
     if identity and not product:
         # A newer J may be absent from the native catalog. Use read hints only
         # when an unambiguous product number agrees with the tHA inventory.
         hint = identify_product(identity.product_number)
-        address = feed.peers[key].get("address")
+        address = peer.address
         inventory = feed.inventory.get(address) if isinstance(address, int) else None
         if (
             hint
             and inventory
-            and inventory["port"] == path.port
+            and inventory["port"] == peer.path.port
             and inventory["model"] == hint.model
         ):
             product = hint
@@ -186,7 +181,7 @@ def _plan(
                     available[block] = value
         for b in product.candidate_blocks:
             keys.update(
-                (b, s) for s in block_selectors(b, product, path.subnet, available)
+                (b, s) for s in block_selectors(b, product, peer.path.subnet, available)
             )
     return sorted(
         ordered(keys),
@@ -195,12 +190,12 @@ def _plan(
 
 
 async def refresh_blocks(feed: Feed, reader: NativeReader, key: str) -> Row:
-    peer = feed.peers.get(key)
-    if not peer or not peer.get("node"):
-        raise ValueError("Select an observed, addressable native device")
-    path = NativePath(peer["port"], peer["subnet"], peer["node"])
-    expected = feed.native.identity(path)
-    plan = _plan(feed, key, path, expected)
+    peer = feed.tn4_peer(key)
+    if peer is None or not peer.path.node:
+        raise ValueError("Select an observed, addressable tN4 device")
+    path = peer.path
+    expected = feed.tn4_state.identity(path)
+    plan = _plan(feed, peer, expected)
     progress: Row = {
         "key": key,
         "phase": "reading",
@@ -220,8 +215,8 @@ async def refresh_blocks(feed: Feed, reader: NativeReader, key: str) -> Row:
                 raise RuntimeError("Device path changed during refresh")
             batch = await reader.read_block_group(
                 path.port,
-                NativeBlockQuery(path.address, b, s),
-                source=NativeAddress(0, 0),
+                Tn4BlockQuery(path.address, b, s),
+                source=Tn4Address(0, 0),
                 timeout=DEFAULT_BLOCK_TIMEOUT,
             )
             if feed.peers.get(key) is not peer:
@@ -232,25 +227,28 @@ async def refresh_blocks(feed: Feed, reader: NativeReader, key: str) -> Row:
                 raise RuntimeError("Gateway did not complete the block request")
             if batch.reports:
                 frame = batch.require_report()
-                fields = frame.decoded
+                slots = frame.message.block_slots
+                if slots is None:
+                    raise RuntimeError("Gateway returned an incomplete block report")
                 if b == 0:
-                    check_identity(expected, fields)
-                    expected = NativeIdentity.from_report(fields)
+                    identity = frame.message.identity_block
+                    check_identity(expected, identity)
+                    expected = DeviceIdentity.from_report(identity)
                     if expected is None:
                         raise RuntimeError("Device identity not confirmed")
-                feed.remember_block(key, frame, fields)
-                if not frame.message.payload[2]:
+                feed.remember_block(peer, frame)
+                if not slots.header.support_mask:
                     progress["empty"] += 1
             else:
                 label = block_label((b, s))
                 progress["missing"].append(label)
-                feed.block_unanswered(key, label)
+                feed.block_unanswered(peer, (b, s))
             done.add((b, s))
             progress["completed"] = len(done)
             if b == 0 and not batch.reports:
                 raise RuntimeError("Device did not answer its identity read")
             if b == 0 or b in AVAILABILITY_FIELDS:
-                plan = [k for k in _plan(feed, key, path, expected) if k not in done]
+                plan = [k for k in _plan(feed, peer, expected) if k not in done]
                 progress["total"] = len(done) + len(plan)
         progress["phase"] = "complete"
         return progress

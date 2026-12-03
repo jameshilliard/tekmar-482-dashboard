@@ -26,18 +26,18 @@ from starlette.datastructures import MutableHeaders
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from tekmar_tn4 import (
-    NATIVE_MESSAGE_NAMES,
+    TN4_MESSAGE_NAMES,
     DeviceMode,
     ErrorReason,
     FrameCounts,
-    NativePath,
     TekmarError,
     ThaSetback,
+    Tn4Path,
     TrafficCounters,
     TrpcMethod,
     WritableBlock,
 )
-from tekmar_tn4.trpc import method_spec
+from tekmar_tn4.protocol.trpc import method_spec
 
 from .compat import Compatibility
 from .device_blocks import (
@@ -52,6 +52,7 @@ from .frame_pins import FramePins
 from .gateway import Gateway
 from .mcp_server import MCP_BODY_LIMIT, MCP_PATH, McpAccess, diagnostics_server
 from .operations import catalog
+from .peers import Tn4Peer
 from .viewfinder import viewfinder_routes
 
 
@@ -203,7 +204,7 @@ def create_app(
     async def peer(key: str) -> dict[str, Any]:
         if key not in feed.peers:
             raise HTTPException(404, "Source not observed on this connection")
-        return feed.peers[key]
+        return feed.peer_details(feed.peers[key])
 
     @app.get("/api/devices/{address}")
     async def device(address: int) -> dict[str, Any]:
@@ -211,15 +212,12 @@ def create_app(
         if row is None:
             raise HTTPException(404, "Device not in the current inventory")
         sources = [
-            p
+            feed.peer_details(p)
             for p in feed.peers.values()
-            if p.get("address") == address
-            and "node" in p
-            and p.get("port") == row.get("port")
-            and (
-                p.get("model") == row.get("model")
-                or not (p.get("model") or p.get("family"))
-            )
+            if isinstance(p, Tn4Peer)
+            and p.address == address
+            and p.path.port == row.get("port")
+            and (p.model == row.get("model") or not (p.model or p.family))
         ]
         return {
             **row,
@@ -231,18 +229,19 @@ def create_app(
 
     @app.get("/api/peers/{key}/blocks")
     async def blocks(key: str) -> dict[str, Any]:
-        if key not in feed.peers or "node" not in feed.peers[key]:
-            raise HTTPException(404, "Native device is no longer on this connection")
+        if (peer := feed.tn4_peer(key)) is None:
+            raise HTTPException(404, "tN4 device is no longer on this connection")
         return {
             "blocks": report_index(feed, key),
-            "version": feed.peers[key].get("block_version"),
+            "version": peer.block_version,
         }
 
     @app.get("/api/peers/{key}/blocks/{block}")
     async def report(
         key: str, block: int, selector: int | None = None
     ) -> dict[str, Any]:
-        frame = feed.block_frames.get(key, {}).get((block, selector))
+        peer = feed.tn4_peer(key)
+        frame = peer.blocks.get((block, selector)) if peer is not None else None
         if frame is None:
             raise HTTPException(404, "No matching block report on this connection")
         return describe_report(frame.message)
@@ -265,7 +264,7 @@ def create_app(
             "modes": [m.name for m in DeviceMode],
             "setbacks": {s.name: int(s) for s in ThaSetback},
             "thermostat_settings": THERMOSTAT_SETTINGS,
-            "native_methods": dict(NATIVE_MESSAGE_NAMES),
+            "native_methods": dict(TN4_MESSAGE_NAMES),
             "blocks": [
                 {"id": b.value, "name": b.name, "fields": [f.label for f in b.fields]}
                 for b in WritableBlock
@@ -331,7 +330,7 @@ def create_app(
         ):
             raise HTTPException(422, "Invalid native path")
         try:
-            d = await traffic().device(NativePath(port, subnet, node))
+            d = await traffic().device(Tn4Path(port, subnet, node))
         except (OSError, TekmarError, TimeoutError) as err:
             raise HTTPException(503, "Gateway counter read failed") from err
         return counts(d.counts) if d is not None else None

@@ -15,14 +15,14 @@ from tekmar_tn4 import (
     DeviceTraffic,
     FrameCounts,
     GatewayEndpoint,
-    NativeAddress,
     NativeBlockBatch,
-    NativeBlockQuery,
-    NativeFrame,
-    NativeMessage,
-    NativePath,
     Packet,
     TekmarTn4Client,
+    Tn4Address,
+    Tn4BlockQuery,
+    Tn4Frame,
+    Tn4Message,
+    Tn4Path,
     TrafficCounters,
     TxResult,
     TxStatus,
@@ -36,11 +36,11 @@ from tekmar_tn4_dashboard.gateway import Gateway
 async def read(
     feed: Feed,
     address: int,
-    identity: NativeFrame,
+    identity: Tn4Frame,
     calls: list[tuple[int, int | None]],
     release: threading.Event,
     port: int,
-    query: NativeBlockQuery,
+    query: Tn4BlockQuery,
     **kwargs: object,
 ) -> NativeBlockBatch:
     calls.append((query.block_id, query.selector))
@@ -50,8 +50,8 @@ async def read(
     if query.block_id == 0:
         answers = (identity,)
     elif query.block_id == 4:
-        msg = NativeMessage(0x2E7, query.target, bytes.fromhex("040000"))
-        answers = (NativeFrame(port, 2, msg.to_bytes()),)
+        msg = Tn4Message(0x2E7, query.target, bytes.fromhex("040000"))
+        answers = (Tn4Frame(port, 2, msg.to_bytes()),)
         row = feed.inventory[address]
         row["settings"] = {
             **row["settings"],
@@ -103,8 +103,8 @@ def main() -> None:
                 connection="online", mode="normal", features=["block_transfers"]
             )
             gateway.client = AsyncMock(spec=TekmarTn4Client)
-            path = NativeAddress(0x13, 3)
-            native_path = NativePath(1, path.subnet, path.node)
+            path = Tn4Address(0x13, 3)
+            native_path = Tn4Path(1, path.subnet, path.node)
             counts = DeviceTraffic(native_path, FrameCounts(2**64 - 1, 0, 0, 0))
             counters = AsyncMock(spec=TrafficCounters)
             counters.device.side_effect = [counts, None, TimeoutError(), counts]
@@ -113,9 +113,7 @@ def main() -> None:
             assert address is not None
             # Known 530 with catalog candidates, extra observations and indexed reports.
             reports = [
-                NativeFrame(
-                    1, 1, NativeMessage(0x2E7, path, bytes.fromhex(data)).to_bytes()
-                )
+                Tn4Frame(1, 1, Tn4Message(0x2E7, path, bytes.fromhex(data)).to_bytes())
                 for data in (
                     "00003f a08f01 9e0400",
                     "050003 2f25",
@@ -127,7 +125,7 @@ def main() -> None:
                 )
             ]
             for frame in reports:
-                feed.observe(frame, frame.decoded)
+                feed.observe(frame)
             feed.inventory[address] = {
                 "key": f"tha:{address}",
                 "address": address,
@@ -187,13 +185,13 @@ def main() -> None:
                 },
             }
             for subnet in (0x13, 0x23):
-                alias = NativeAddress(subnet, 6)
-                sample = NativeFrame(
+                alias = Tn4Address(subnet, 6)
+                sample = Tn4Frame(
                     1,
                     1,
-                    NativeMessage(0x2E7, alias, reports[0].message.payload).to_bytes(),
+                    Tn4Message(0x2E7, alias, reports[0].message.payload).to_bytes(),
                 )
-                feed.observe(sample, sample.decoded)
+                feed.observe(sample)
             ambiguous = alias.tha_address(1)
             assert ambiguous is not None
             feed.inventory[ambiguous] = {
@@ -202,15 +200,15 @@ def main() -> None:
                 "address": ambiguous,
                 "owner": "ambiguous-owner",
             }
-            other = NativeAddress(path.subnet, path.node + 1)
+            other = Tn4Address(path.subnet, path.node + 1)
             other_address = other.tha_address(1)
             assert other_address is not None
-            other_report = NativeFrame(
+            other_report = Tn4Frame(
                 1,
                 1,
-                NativeMessage(0x2E7, other, bytes.fromhex("000007 563412")).to_bytes(),
+                Tn4Message(0x2E7, other, bytes.fromhex("000007 563412")).to_bytes(),
             )
-            feed.observe(other_report, other_report.decoded)
+            feed.observe(other_report)
             feed.inventory[other_address] = {
                 "key": f"tha:{other_address}",
                 "address": other_address,

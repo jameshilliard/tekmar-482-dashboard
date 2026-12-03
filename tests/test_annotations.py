@@ -1,31 +1,46 @@
 import unittest
 
 from tekmar_tn4 import (
-    NativeAddress,
-    NativeFrame,
-    NativeMessage,
-    NativeTargets,
     Packet,
+    Tn4Address,
+    Tn4Frame,
+    Tn4Message,
+    Tn4Targets,
     TrpcPacket,
 )
 from tekmar_tn4.management import BridgeMethod
 
-from tekmar_tn4_dashboard.endpoints import native_endpoints, trpc_endpoints
+from tekmar_tn4_dashboard.endpoints import tn4_endpoints, trpc_endpoints
 from tekmar_tn4_dashboard.gateway import Gateway
-from tekmar_tn4_dashboard.native_layout import native_spans
-from tekmar_tn4_dashboard.trace_view import management_fields, native_quality
+from tekmar_tn4_dashboard.tn4_layout import tn4_spans
+from tekmar_tn4_dashboard.trace_view import management_fields, tn4_quality
 from tekmar_tn4_dashboard.wire_layout import Span, diagram, field, group, opaque
 
 from .test_dashboard import ENDPOINT
 
 
-def annotated_native(message_id: int, payload: bytes) -> tuple[NativeFrame, Span]:
-    message = NativeMessage(message_id, NativeAddress(0x42, 7), payload)
-    frame = NativeFrame(3, 0, message.to_bytes())
-    return frame, native_spans(frame, frame.decoded)[1]
+def annotated_native(message_id: int, payload: bytes) -> tuple[Tn4Frame, Span]:
+    message = Tn4Message(message_id, Tn4Address(0x42, 7), payload)
+    frame = Tn4Frame(3, 0, message.to_bytes())
+    return frame, tn4_spans(frame, frame.decoded)[1]
 
 
 class AnnotationTests(unittest.TestCase):
+    def test_semantic_coverage_does_not_depend_on_display_labels(self) -> None:
+        for message_id, wire, quality in (
+            (0x2E7, "00 00 07 03 02 01", "good"),
+            (0x323, "00 00 20 0100 30", "partial"),
+            (0x2E7, "00 00 07 aa", "error"),
+        ):
+            with self.subTest(wire=wire):
+                frame, _ = annotated_native(message_id, bytes.fromhex(wire))
+                verdict, _ = tn4_quality(
+                    frame,
+                    {"unknown_label": "unsupported"},
+                    {"unknown_notes": ["example"]},
+                )
+                self.assertEqual(verdict, quality)
+
     def test_extended_status_fields_map_to_their_wire_bytes(self) -> None:
         for msg, raw, widths, quality in (
             (0x179, "02 03", [1, 1], "good"),
@@ -43,9 +58,7 @@ class AnnotationTests(unittest.TestCase):
             with self.subTest(msg=msg, raw=raw):
                 frame, payload = annotated_native(msg, bytes.fromhex(raw))
                 self.assertEqual([p["size"] for p in payload["children"]], widths)
-                self.assertEqual(
-                    native_quality(frame, frame.decoded, payload)[0], quality
-                )
+                self.assertEqual(tn4_quality(frame, frame.decoded, payload)[0], quality)
 
     def test_rh_report_projected_values_and_unresolved_bytes(self) -> None:
         frame, payload = annotated_native(
@@ -76,7 +89,7 @@ class AnnotationTests(unittest.TestCase):
             [{"hi": 7, "lo": 0, "label": "Unmapped", "coverage": "unknown"}],
         )
         self.assertNotIn("notes", payload)
-        self.assertEqual(native_quality(frame, frame.decoded, payload)[0], "partial")
+        self.assertEqual(tn4_quality(frame, frame.decoded, payload)[0], "partial")
 
     def test_rh_report_optional_targets_and_invalid_measurements(self) -> None:
         for tail, expected in (
@@ -98,7 +111,7 @@ class AnnotationTests(unittest.TestCase):
                 if len(expected) == 2:
                     self.assertEqual(parts[-1]["coverage"], "unknown")
                 self.assertEqual(
-                    native_quality(frame, frame.decoded, payload)[0], "partial"
+                    tn4_quality(frame, frame.decoded, payload)[0], "partial"
                 )
 
     def test_rh_short_payload_does_not_consume_sensor_bytes_as_targets(self) -> None:
@@ -109,30 +122,24 @@ class AnnotationTests(unittest.TestCase):
                 parts = payload["children"]
                 self.assertEqual(sum(p["size"] for p in parts), n)
                 self.assertFalse(any("target" in p["label"].lower() for p in parts))
-                self.assertEqual(
-                    native_quality(frame, frame.decoded, payload)[0], "error"
-                )
+                self.assertEqual(tn4_quality(frame, frame.decoded, payload)[0], "error")
                 if n in (4, 7, 8):
                     self.assertEqual(parts[-1]["coverage"], "invalid")
 
     def test_addressed_requests_and_replies_have_filterable_endpoints(self) -> None:
-        msg = NativeMessage.request_block(
-            5, source=NativeAddress(0, 0), target=NativeTargets(0x42, 0b101)
+        msg = Tn4Message.request_block(
+            5, source=Tn4Address(0, 0), target=Tn4Targets(0x42, 0b101)
         )
-        frame = NativeFrame(4, 0, msg.to_bytes())
+        frame = Tn4Frame(4, 0, msg.to_bytes())
         self.assertEqual(
-            native_endpoints(frame, frame.decoded, received=False),
+            tn4_endpoints(frame, received=False),
             {"to": ["4:42:01", "4:42:03"]},
         )
-        self.assertEqual(
-            native_endpoints(frame, frame.decoded, received=True)["from"], ["4:00:00"]
-        )
-        opaque_msg = NativeMessage(0x123, NativeAddress(0x42, 35), b"")
-        frame = NativeFrame(4, 0, opaque_msg.to_bytes())
-        self.assertEqual(
-            native_endpoints(frame, frame.decoded, received=True), {"from": ["4:42:03"]}
-        )
-        self.assertEqual(native_endpoints(frame, frame.decoded, received=False), {})
+        self.assertEqual(tn4_endpoints(frame, received=True)["from"], ["4:00:00"])
+        opaque_msg = Tn4Message(0x123, Tn4Address(0x42, 35), b"")
+        frame = Tn4Frame(4, 0, opaque_msg.to_bytes())
+        self.assertEqual(tn4_endpoints(frame, received=True), {"from": ["4:42:03"]})
+        self.assertEqual(tn4_endpoints(frame, received=False), {})
         for address in (42, 65535):
             packet = Packet(
                 6,
@@ -154,8 +161,8 @@ class AnnotationTests(unittest.TestCase):
 
     def test_valid_fault_and_link_failure_are_not_invalid_frames(self) -> None:
         gw = Gateway(ENDPOINT)
-        native = NativeMessage(
-            0x3D7, NativeAddress(0x42, 7), bytes.fromhex("80 20")
+        native = Tn4Message(
+            0x3D7, Tn4Address(0x42, 7), bytes.fromhex("80 20")
         ).to_bytes()
         for packet, notice in [
             (Packet(1, bytes(6) + native), "Outdoor Sensor Error"),
@@ -207,14 +214,12 @@ class AnnotationTests(unittest.TestCase):
 
     def test_unmapped_bits_are_distinguished_from_mapped_neighbors(self) -> None:
         for ident, raw in [(0x123, "2f"), (0x36F, "80 01 25 1006 00 0000")]:
-            frame = NativeFrame(
+            frame = Tn4Frame(
                 0,
                 0,
-                NativeMessage(
-                    ident, NativeAddress(1, 5), bytes.fromhex(raw)
-                ).to_bytes(),
+                Tn4Message(ident, Tn4Address(1, 5), bytes.fromhex(raw)).to_bytes(),
             )
-            header, payload = native_spans(frame, frame.decoded)
+            header, payload = tn4_spans(frame, frame.decoded)
             if ident == 0x123:
                 bits = header["children"][0]["bits"]
                 self.assertEqual([b.get("coverage") for b in bits], [None, "unknown"])
@@ -225,9 +230,7 @@ class AnnotationTests(unittest.TestCase):
                     [b.get("coverage") for b in bits], ["unknown", None, None, None]
                 )
                 self.assertNotIn("notes", payload)
-            self.assertEqual(
-                native_quality(frame, frame.decoded, payload)[0], "partial"
-            )
+            self.assertEqual(tn4_quality(frame, frame.decoded, payload)[0], "partial")
 
     def test_octets_and_bit_groups_cover_the_original_frame(self) -> None:
         for message, payload in [
@@ -239,11 +242,11 @@ class AnnotationTests(unittest.TestCase):
             (0x123, "ca 35 2f"),
         ]:
             with self.subTest(message=message, payload=payload):
-                body = NativeMessage(
-                    message, NativeAddress(0x42, 7), bytes.fromhex(payload)
+                body = Tn4Message(
+                    message, Tn4Address(0x42, 7), bytes.fromhex(payload)
                 ).to_bytes()
-                frame = NativeFrame(3, 123, body)
-                header, contents = native_spans(frame, frame.decoded)
+                frame = Tn4Frame(3, 123, body)
+                header, contents = tn4_spans(frame, frame.decoded)
                 spans = [*header["children"], *contents["children"]]
                 self.assertEqual(sum(s["size"] for s in spans), len(body))
                 for s in spans:
@@ -257,7 +260,7 @@ class AnnotationTests(unittest.TestCase):
                 if message == 0x123:
                     self.assertEqual(spans[-1]["kind"], "unknown")
                     self.assertEqual(
-                        native_quality(frame, frame.decoded, contents)[0], "partial"
+                        tn4_quality(frame, frame.decoded, contents)[0], "partial"
                     )
 
     def test_shutdown_and_lock_bits_with_zero_reserved_bits(self) -> None:
@@ -278,9 +281,7 @@ class AnnotationTests(unittest.TestCase):
         ]:
             with self.subTest(ident=ident):
                 frame, payload = annotated_native(ident, bytes([sample]))
-                self.assertEqual(
-                    native_quality(frame, frame.decoded, payload)[0], "good"
-                )
+                self.assertEqual(tn4_quality(frame, frame.decoded, payload)[0], "good")
                 self.assertNotIn("notes", payload)
                 (status,) = payload["children"]
                 reserved, *flags = status["bits"]
@@ -305,9 +306,7 @@ class AnnotationTests(unittest.TestCase):
                 frame, payload = annotated_native(
                     ident, bytes.fromhex("52 ab 81 02 80")
                 )
-                self.assertEqual(
-                    native_quality(frame, frame.decoded, payload)[0], "good"
-                )
+                self.assertEqual(tn4_quality(frame, frame.decoded, payload)[0], "good")
                 subnet, output, mask = payload["children"]
                 self.assertEqual([s["size"] for s in (subnet, output, mask)], [1, 1, 3])
                 self.assertEqual(subnet["label"], "target subnet: 82")
@@ -321,7 +320,7 @@ class AnnotationTests(unittest.TestCase):
                 self.assertEqual(mask["label"], "target nodes mask: 0x800281 (LE)")
                 self.assertNotIn("notes", payload)
                 self.assertEqual(
-                    native_endpoints(frame, frame.decoded, received=True),
+                    tn4_endpoints(frame, received=True),
                     {
                         "from": ["3:42:07"],
                         "to": ["3:52:01", "3:52:08", "3:52:0A", "3:52:18"],
@@ -335,7 +334,7 @@ class AnnotationTests(unittest.TestCase):
             with self.subTest(ident=ident):
                 frame, payload = annotated_native(ident, b"\x80")
                 self.assertEqual(
-                    native_quality(frame, frame.decoded, payload)[0], "partial"
+                    tn4_quality(frame, frame.decoded, payload)[0], "partial"
                 )
                 self.assertEqual(
                     payload["children"][0]["bits"][0]["coverage"], "unknown"
@@ -345,13 +344,13 @@ class AnnotationTests(unittest.TestCase):
                 frame, payload = annotated_native(ident, raw)
                 self.assertEqual(frame.decoded["extension_hex"], "00")
                 self.assertEqual(
-                    native_quality(frame, frame.decoded, payload)[0], "partial"
+                    tn4_quality(frame, frame.decoded, payload)[0], "partial"
                 )
                 self.assertEqual(payload["children"][-1]["coverage"], "unknown")
         frame, payload = annotated_native(0x397, bytes(4))
-        self.assertEqual(native_quality(frame, frame.decoded, payload)[0], "error")
+        self.assertEqual(tn4_quality(frame, frame.decoded, payload)[0], "error")
         self.assertEqual(payload["children"][-1]["coverage"], "invalid")
-        self.assertNotIn("to", native_endpoints(frame, frame.decoded, received=True))
+        self.assertNotIn("to", tn4_endpoints(frame, received=True))
 
     def test_escapes_belong_to_one_nested_field_in_wire_order(self) -> None:
         frame = diagram(

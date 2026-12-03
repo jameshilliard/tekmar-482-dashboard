@@ -12,14 +12,14 @@ from tekmar_tn4 import (
     FrameCounts,
     GatewayEndpoint,
     GatewayTraceGap,
-    NativeFrame,
-    NativeMessage,
-    NativePath,
     NormalTrace,
     NormalTraceState,
     Packet,
     PortTraffic,
     TekmarTn4Client,
+    Tn4Frame,
+    Tn4Message,
+    Tn4Path,
     TrafficCounters,
     TrpcCommand,
     TrpcPacket,
@@ -30,10 +30,10 @@ from tekmar_tn4_dashboard.devices import Inventory, controls
 from tekmar_tn4_dashboard.feed import Feed
 from tekmar_tn4_dashboard.gateway import Gateway
 from tekmar_tn4_dashboard.main import default_baudrate, operator_key
-from tekmar_tn4_dashboard.native_layout import native_spans
 from tekmar_tn4_dashboard.operations import arguments, display_result
+from tekmar_tn4_dashboard.tn4_layout import tn4_spans
 from tekmar_tn4_dashboard.trace_view import (
-    native_quality,
+    tn4_quality,
     trpc_quality,
     trpc_spans,
     trpc_view,
@@ -109,19 +109,19 @@ class FeedTests(unittest.TestCase):
     def capture(
         self,
         gateway: Gateway,
-        path: NativePath,
+        path: Tn4Path,
         mid: int,
         payload: bytes,
         flags: int = 0,
     ) -> None:
-        body = NativeMessage(mid, path.address, payload).to_bytes()
+        body = Tn4Message(mid, path.address, payload).to_bytes()
         packet = Packet(1, bytes([0, path.port]) + bytes(4) + body + bytes([flags]))
         gateway._wire(packet, False, literal_header=True)
 
     def test_replacement_clears_details_without_erasing_trace(self) -> None:
         gateway = Gateway(ENDPOINT)
         feed = gateway.feed
-        path = NativePath(1, 0x23, 5)
+        path = Tn4Path(1, 0x23, 5)
 
         def identify(number: int) -> None:
             self.capture(
@@ -136,16 +136,16 @@ class FeedTests(unittest.TestCase):
         register_seq = feed.seq
         key = feed.events[-1]["peer"]
         identify(104103)
-        self.assertIn("0x4b", feed.peers[key]["blocks"])
+        self.assertIn("0x4b", feed.peer_details(feed.peers[key])["blocks"])
         identify(104104)
-        self.assertEqual(feed.peers[key]["model"], "403")
-        self.assertEqual(set(feed.peers[key]["blocks"]), {"0x00"})
-        self.assertEqual(feed.peers[key]["count"], 1)
+        self.assertEqual(feed.peer_details(feed.peers[key])["model"], "403")
+        self.assertEqual(set(feed.peer_details(feed.peers[key])["blocks"]), {"0x00"})
+        self.assertEqual(feed.peer_details(feed.peers[key])["count"], 1)
         self.assertEqual(feed.history.frame(register_seq)["record"]["peer"], key)
 
     def test_move_retires_both_assignments_but_not_duplicate_notice(self) -> None:
         gateway = Gateway(ENDPOINT)
-        old, new = NativePath(1, 0x23, 5), NativePath(1, 0x23, 6)
+        old, new = Tn4Path(1, 0x23, 5), Tn4Path(1, 0x23, 6)
         block = bytes.fromhex("4b0003 3412")
         for path in (old, new):
             self.capture(gateway, path, 0x2E7, block)
@@ -153,14 +153,16 @@ class FeedTests(unittest.TestCase):
         self.capture(gateway, new, 0x3E7, move)
         key = gateway.feed.events[-1]["peer"]
         self.assertEqual(set(gateway.feed.peers), {key})
-        self.assertNotIn("blocks", gateway.feed.peers[key])
+        self.assertNotIn("blocks", gateway.feed.peer_details(gateway.feed.peers[key]))
         self.capture(gateway, new, 0x2E7, block)
         self.capture(gateway, new, 0x3E7, move)
-        self.assertIn("0x4b", gateway.feed.peers[key]["blocks"])
+        self.assertIn(
+            "0x4b", gateway.feed.peer_details(gateway.feed.peers[key])["blocks"]
+        )
 
     def test_extended_raw_local_echo_is_tx_not_a_peer(self) -> None:
         gateway = Gateway(ENDPOINT)
-        path = NativePath(3, 0x23, 5)
+        path = Tn4Path(3, 0x23, 5)
         identity = bytes.fromhex("00003f 8e9a01 c60402")
         self.capture(gateway, path, 0x2E7, identity, 5)
         feed = gateway.feed
@@ -189,8 +191,8 @@ class FeedTests(unittest.TestCase):
                 + bytes([status])
                 + bytes.fromhex("2b0a06000000")
             )
-            frame = NativeFrame(1, 0, body)
-            _, payload = native_spans(frame, frame.decoded)
+            frame = Tn4Frame(1, 0, body)
+            _, payload = tn4_spans(frame, frame.decoded)
             status_bits = payload["children"][1]["bits"]
             by_name = {b["label"]: b for b in status_bits}
             self.assertEqual(
@@ -321,14 +323,14 @@ class FeedTests(unittest.TestCase):
             ("70300002 00ff", "error"),  # ModeSyncReport needs three bytes.
             ("76f00601 00", "error"),
         ]:
-            frame = NativeFrame(1, 20, bytes.fromhex(body))
+            frame = Tn4Frame(1, 20, bytes.fromhex(body))
             fields = frame.decoded
-            header, payload = native_spans(frame, fields)
+            header, payload = tn4_spans(frame, fields)
             self.assertEqual(
                 sum(s["size"] for g in (header, payload) for s in g["children"]),
                 len(frame.body),
             )
-            verdict, reason = native_quality(frame, fields, payload)
+            verdict, reason = tn4_quality(frame, fields, payload)
             self.assertEqual(verdict, quality)
             self.assertTrue(reason)
         packet = Packet(6, bytes.fromhex("023701000001003406"))
@@ -344,10 +346,10 @@ class FeedTests(unittest.TestCase):
         self.assertEqual((state["type"], state["skipped"]), ("snapshot", 3))
         self.assertEqual(state["ports"][4]["rx"], 7)
         self.assertEqual(feed.snapshot(6)["events"][0]["seq"], 7)
-        frame = NativeFrame(1, 10, bytes.fromhex("76f00608 00032b0a06000000"))
-        key = feed.observe(frame, frame.decoded)
-        self.assertIsNotNone(feed.peers[key]["temperature_f"])
-        self.assertIsNone(feed.peers[key]["model"])
+        frame = Tn4Frame(1, 10, bytes.fromhex("76f00608 00032b0a06000000"))
+        key = feed.observe(frame)
+        self.assertIsNotNone(feed.peer_details(feed.peers[key])["temperature_f"])
+        self.assertIsNone(feed.peer_details(feed.peers[key])["model"])
         feed.gap(CaptureGap(2))
         self.assertFalse(feed.peers)
         self.assertIn("2 records", feed.events[-1]["reason"])
@@ -356,19 +358,19 @@ class FeedTests(unittest.TestCase):
         feed = Feed()
         keys = []
         for port in (1, 3):
-            frame = NativeFrame(
-                port, 10, bytes.fromhex("6e7351c9 00003f 499d01 ca04 02")
-            )
-            keys.append(feed.observe(frame, frame.decoded))
+            frame = Tn4Frame(port, 10, bytes.fromhex("6e7351c9 00003f 499d01 ca04 02"))
+            keys.append(feed.observe(frame))
         feed.gap(GatewayTraceGap(2, 1 << 1))
         self.assertEqual(list(feed.peers), [keys[1]])
-        self.assertEqual(feed.peers[keys[1]]["model"], "654")
-        self.assertEqual(feed.peers[keys[1]]["software_version"], "J1226C")
+        self.assertEqual(feed.peer_details(feed.peers[keys[1]])["model"], "654")
+        self.assertEqual(
+            feed.peer_details(feed.peers[keys[1]])["software_version"], "J1226C"
+        )
         self.assertEqual(feed.snapshot()["peers"][0]["software_version"], "J1226C")
-        self.assertEqual(feed.native.paths, (NativePath(3, 0x35, 7),))
+        self.assertEqual(feed.tn4_state.paths, (Tn4Path(3, 0x35, 7),))
         self.assertEqual(feed.events[-1]["fields"]["ports"], [1])
         feed.gap(CaptureGap(1))
-        self.assertFalse(feed.peers or feed.native.paths)
+        self.assertFalse(feed.peers or feed.tn4_state.paths)
 
     def test_server_owns_transport_and_apply(self) -> None:
         for words in (
@@ -474,7 +476,7 @@ class ServerTests(unittest.TestCase):
         result = client.get("/api/traffic/ports").json()
         self.assertEqual(result[4]["rx_valid"], str(2**64 - 1))
         self.assertEqual(result[0]["tx_attempts"], str(2**56 + 1))
-        path = NativePath(2, 0x42, 1)
+        path = Tn4Path(2, 0x42, 1)
         reader.device.return_value = DeviceTraffic(path, count)
         self.assertEqual(client.get("/api/traffic/2/66/1").json()["tx_ack"], str(2**56))
         reader.device.assert_awaited_once_with(path)
@@ -521,15 +523,15 @@ class ServerTests(unittest.TestCase):
         self,
     ) -> None:
         client, gw = self.make_client()
-        path = NativePath(1, 0x23, 5)
-        sample = NativeFrame(
+        path = Tn4Path(1, 0x23, 5)
+        sample = Tn4Frame(
             1,
             1,
-            NativeMessage(
+            Tn4Message(
                 0x2E7, path.address, bytes.fromhex("62000f 01000000")
             ).to_bytes(),
         )
-        key = gw.feed.observe(sample, sample.decoded)
+        key = gw.feed.observe(sample)
         url = f"/api/peers/{key}/blocks"
         with patch.object(
             gw, "action", new_callable=AsyncMock, return_value={}
