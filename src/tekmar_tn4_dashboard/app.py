@@ -22,7 +22,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.datastructures import MutableHeaders
 from starlette.routing import Route
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from tekmar_tn4 import (
     NATIVE_MESSAGE_NAMES,
     DeviceMode,
@@ -64,6 +66,22 @@ def origin_allowed(origin: str | None, host: str) -> bool:
     return url.scheme in {"http", "https"} and url.netloc == host
 
 
+def _uncached(app: ASGIApp) -> ASGIApp:
+    async def serve(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await app(scope, receive, send)
+            return
+
+        async def send_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["Cache-Control"] = "no-cache, no-store"
+            await send(message)
+
+        await app(scope, receive, send_headers)
+
+    return serve
+
+
 def create_app(
     gateway: Gateway | None,
     token: str | None = None,
@@ -71,7 +89,7 @@ def create_app(
     mcp_enabled: bool = True,
     mcp_token: str | None = None,
     frame_log: FrameLog | None = None,
-) -> FastAPI:
+) -> ASGIApp:
     if frame_log is not None and frame_log.read_only != (gateway is None):
         raise ValueError("A dashboard without a gateway opens its frame log read-only")
     local_names = {socket.gethostname(), socket.getfqdn(), "localhost"}
@@ -147,7 +165,6 @@ def create_app(
         return FileResponse(
             assets / "index.html",
             headers={
-                "Cache-Control": "no-store",
                 "X-Frame-Options": "DENY",
                 "Referrer-Policy": "no-referrer",
                 "Content-Security-Policy": "default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
@@ -366,4 +383,4 @@ def create_app(
         except* (WebSocketDisconnect, OSError):
             pass
 
-    return app
+    return _uncached(app)

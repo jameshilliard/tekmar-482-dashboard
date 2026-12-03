@@ -408,6 +408,38 @@ class ServerTests(unittest.TestCase):
         app = create_app(gateway, token)
         return self.enterContext(TestClient(app)), gateway
 
+    def test_cache_policy_covers_assets_live_data_and_error_responses(self) -> None:
+        with TestClient(
+            create_app(None, mcp_token="test-key"), raise_server_exceptions=False
+        ) as client:
+            with patch.object(Feed, "snapshot", side_effect=RuntimeError("test fault")):
+                failure = client.get("/api/state")
+            asset = client.get("/static/traces.js")
+            for response, status in (
+                (failure, 500),
+                (asset, 200),
+                (client.get("/"), 200),
+                (client.get("/api/state"), 200),
+                (client.get("/static/console.css"), 200),
+                (client.head("/static/traces.js"), 200),
+                (
+                    client.get(
+                        "/static/traces.js",
+                        headers={"If-None-Match": asset.headers["etag"]},
+                    ),
+                    304,
+                ),
+                (client.get("/static/missing.js"), 404),
+                (client.get("/missing"), 404),
+                (client.get("/mcp"), 401),
+            ):
+                with self.subTest(url=response.request.url, status=status):
+                    self.assertEqual(response.status_code, status)
+                    self.assertEqual(
+                        response.headers.get_list("cache-control"),
+                        ["no-cache, no-store"],
+                    )
+
     def test_websocket_and_read_only_pages_cannot_send_commands(self) -> None:
         client, gw = self.make_client()
         with patch.object(gw, "command", new_callable=AsyncMock) as send:

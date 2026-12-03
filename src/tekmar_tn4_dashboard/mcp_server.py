@@ -358,19 +358,16 @@ class McpAccess:
 
         responded = False
 
-        async def uncached(message: Message) -> None:
+        async def track_response(message: Message) -> None:
             nonlocal responded
             if message["type"] == "http.response.start":
                 responded = True
-                message.setdefault("headers", []).append(
-                    (b"cache-control", b"no-store")
-                )
             await send(message)
 
         self.active += 1
         try:
             async with asyncio.timeout(_REQUEST_SECONDS):
-                await self.app(scope, receive, uncached)
+                await self.app(scope, receive, track_response)
         except TimeoutError:
             if responded:
                 raise
