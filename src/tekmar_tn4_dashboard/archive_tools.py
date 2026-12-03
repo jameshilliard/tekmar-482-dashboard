@@ -77,8 +77,7 @@ def archive_tools(mcp: MCPServer, feed: Feed, readonly: ToolAnnotations) -> None
         [start_at, end_at). retention_truncated means earlier IDs have been evicted.
         Use archive_frame or archive_coverage to run the current parser on these bytes.
         """
-        result = await asyncio.to_thread(
-            archive().page,
+        result = await archive().page(
             FrameRange(
                 after_id,
                 through_id,
@@ -103,35 +102,30 @@ def archive_tools(mcp: MCPServer, feed: Feed, readonly: ToolAnnotations) -> None
         include_layout: bool = False,
     ) -> Row:
         """Read one durable ID, including captured fields and wire hex, and decode it again without I/O."""
-        log = archive()
-
-        def inspect() -> Row:
-            page = log.page(FrameRange(after_id=frame_id - 1), 1)
-            if not page["records"] or (row := page["records"][0])["id"] != frame_id:
-                return {
-                    "found": False,
-                    "oldest_id": page["oldest_id"],
-                    "latest_id": page["latest_id"],
-                }
-            decoded = _decode(ReplayDecoder(), row)
-            keys: tuple[str, ...] = (
-                "name",
-                "quality",
-                "reason",
-                "fields",
-                "notice",
-                "message_id",
-                "endpoints",
-            )
-            if include_layout:
-                keys += ("layout", "escapes")
+        page = await archive().page(FrameRange(after_id=frame_id - 1), 1)
+        if not page["records"] or (row := page["records"][0])["id"] != frame_id:
             return {
-                "found": True,
-                "captured": row,
-                "current": {k: decoded[k] for k in keys if k in decoded},
+                "found": False,
+                "oldest_id": page["oldest_id"],
+                "latest_id": page["latest_id"],
             }
-
-        return await asyncio.to_thread(inspect)
+        decoded = await asyncio.to_thread(_decode, ReplayDecoder(), row)
+        keys: tuple[str, ...] = (
+            "name",
+            "quality",
+            "reason",
+            "fields",
+            "notice",
+            "message_id",
+            "endpoints",
+        )
+        if include_layout:
+            keys += ("layout", "escapes")
+        return {
+            "found": True,
+            "captured": row,
+            "current": {k: decoded[k] for k in keys if k in decoded},
+        }
 
     @mcp.tool(annotations=readonly)
     async def archive_coverage(
@@ -152,22 +146,21 @@ def archive_tools(mcp: MCPServer, feed: Feed, readonly: ToolAnnotations) -> None
         are durable IDs for archive_frame. Unfiltered replay also catches regressions
         from previously good frames. An archive/capture gap isn't an invalid frame.
         """
-        log = archive()
+        page = await archive().page(
+            FrameRange(
+                after_id,
+                through_id,
+                layer,
+                port,
+                message_id,
+                captured_quality,
+                start_at,
+                end_at,
+            ),
+            limit,
+        )
 
         def coverage() -> Row:
-            page = log.page(
-                FrameRange(
-                    after_id,
-                    through_id,
-                    layer,
-                    port,
-                    message_id,
-                    captured_quality,
-                    start_at,
-                    end_at,
-                ),
-                limit,
-            )
             renderer = ReplayDecoder()
             current: Counter[str] = Counter()
             transitions: Counter[str] = Counter()

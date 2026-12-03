@@ -5,14 +5,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
-import sqlite3
 import time
-from contextlib import closing
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+
+import aiosqlite
 
 type Row = dict[str, Any]
 
@@ -31,6 +32,17 @@ def _port_mask(row: Row) -> int:
     if row["direction"] == "gap":
         ports = row.get("fields", {}).get("ports", ports)
     return sum(1 << port for port in ports)
+
+
+@asynccontextmanager
+async def _transaction(db: aiosqlite.Connection) -> AsyncIterator[None]:
+    await db.execute("BEGIN")
+    try:
+        yield
+        await db.commit()
+    except BaseException:
+        await db.rollback()
+        raise
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,79 +72,76 @@ class FrameLog:
         self.dropped = self.written = self._pending_loss = 0
         self.error: str | None = None
 
-    def _reader(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)
+    def _reader(self) -> aiosqlite.Connection:
+        return aiosqlite.connect(self.path.as_uri() + "?mode=ro", uri=True)
 
-    def _open(self) -> sqlite3.Connection:
+    def _reserve_file(self) -> None:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:
-            os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            self.path.touch(mode=0o600, exist_ok=False)
         except FileExistsError:
             pass
-        db = sqlite3.connect(self.path, check_same_thread=False)
-        try:
-            (app_id,) = db.execute("PRAGMA application_id").fetchone()
-            if (
-                not app_id
-                and db.execute("PRAGMA user_version").fetchone() == (0,)
-                and not db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
-            ):
-                db.execute("PRAGMA auto_vacuum=FULL")
-                with db:
-                    db.execute("BEGIN")
-                    db.execute(f"PRAGMA application_id={_APP_ID}")
-                    db.execute(f"PRAGMA user_version={_VERSION}")
-                    db.execute("CREATE TABLE archive(identity TEXT NOT NULL)")
-                    db.execute("INSERT INTO archive VALUES(?)", (uuid4().hex,))
-                    db.execute("""CREATE TABLE frames(
-                        id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL,
-                        layer TEXT NOT NULL, port INTEGER, port_mask INTEGER NOT NULL, message_id INTEGER,
-                        quality TEXT NOT NULL, record TEXT NOT NULL)""")
-                    for column in ("at", "layer", "port", "message_id", "quality"):
-                        db.execute(f"CREATE INDEX idx_{column} ON frames({column}, id)")
-            self._verify(db)
-            self._ensure_full_vacuum(db, writable=True)
-            db.execute("PRAGMA journal_mode=WAL")
-            return db
-        except BaseException:
-            db.close()
-            raise
 
     @staticmethod
-    def _verify(db: sqlite3.Connection) -> None:
-        if db.execute("PRAGMA application_id").fetchone() != (_APP_ID,) or db.execute(
-            "PRAGMA user_version"
-        ).fetchone() != (_VERSION,):
+    async def _prepare(db: aiosqlite.Connection, *, writable: bool) -> None:
+        ((app_id,),) = await db.execute_fetchall("PRAGMA application_id")
+        ((version,),) = await db.execute_fetchall("PRAGMA user_version")
+        if (
+            writable
+            and (app_id, version) == (0, 0)
+            and not await db.execute_fetchall("SELECT 1 FROM sqlite_master LIMIT 1")
+        ):
+            await db.execute("PRAGMA auto_vacuum=FULL")
+            async with _transaction(db):
+                await db.execute(f"PRAGMA application_id={_APP_ID}")
+                await db.execute(f"PRAGMA user_version={_VERSION}")
+                await db.execute("CREATE TABLE archive(identity TEXT NOT NULL)")
+                await db.execute("INSERT INTO archive VALUES(?)", (uuid4().hex,))
+                await db.execute("""CREATE TABLE frames(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL,
+                    layer TEXT NOT NULL, port INTEGER, port_mask INTEGER NOT NULL, message_id INTEGER,
+                    quality TEXT NOT NULL, record TEXT NOT NULL)""")
+                for column in ("at", "layer", "port", "message_id", "quality"):
+                    await db.execute(
+                        f"CREATE INDEX idx_{column} ON frames({column}, id)"
+                    )
+        elif (app_id, version) != (_APP_ID, _VERSION):
             raise ValueError("Not a supported tekmarshark frame log")
-
-    def _check_reader(self) -> None:
-        with closing(self._reader()) as db:
-            self._verify(db)
-            self._ensure_full_vacuum(db, writable=False)
+        await FrameLog._ensure_full_vacuum(db, writable=writable)
+        if writable:
+            await db.execute_fetchall("PRAGMA journal_mode=WAL")
 
     @staticmethod
-    def _ensure_full_vacuum(db: sqlite3.Connection, *, writable: bool) -> None:
-        def is_full() -> bool:
-            mode: tuple[int] | None = db.execute("PRAGMA auto_vacuum").fetchone()
-            return mode == (_FULL_AUTO_VACUUM,)
+    async def _ensure_full_vacuum(db: aiosqlite.Connection, *, writable: bool) -> None:
+        async def is_full() -> bool:
+            (mode,) = await db.execute_fetchall("PRAGMA auto_vacuum")
+            return tuple(mode) == (_FULL_AUTO_VACUUM,)
 
-        if is_full():
+        if await is_full():
             return
         if not writable:
             raise ValueError(
                 "Frame log requires auto_vacuum=FULL; open a writable copy with --frame-log once to convert it"
             )
-        db.execute("PRAGMA auto_vacuum=FULL")
-        if not is_full():
-            db.execute("VACUUM")  # Existing NONE-mode files need a one-time rebuild.
-        if not is_full():
+        await db.execute("PRAGMA auto_vacuum=FULL")
+        if not await is_full():
+            # Existing NONE-mode files need a one-time rebuild.
+            await db.execute("VACUUM")
+        if not await is_full():
             raise ValueError("Could not enable auto_vacuum=FULL on frame log")
 
     async def __aenter__(self) -> FrameLog:
         if self.read_only:
-            await asyncio.to_thread(self._check_reader)
+            async with self._reader() as db:
+                await self._prepare(db, writable=False)
         else:
-            db = await asyncio.to_thread(self._open)
+            await asyncio.to_thread(self._reserve_file)
+            db = await aiosqlite.connect(self.path)
+            try:
+                await self._prepare(db, writable=True)
+            except BaseException:
+                await db.close()
+                raise
             self.task = asyncio.create_task(self._write(db), name="frame log writer")
         return self
 
@@ -174,9 +183,9 @@ class FrameLog:
             self._pending_loss += 1
             self.dropped += 1
 
-    def _insert(self, db: sqlite3.Connection, batch: list[Row]) -> None:
-        with db:
-            db.executemany(
+    async def _insert(self, db: aiosqlite.Connection, batch: list[Row]) -> None:
+        async with _transaction(db):
+            await db.executemany(
                 "INSERT INTO frames(at,layer,port,port_mask,message_id,quality,record) VALUES(?,?,?,?,?,?,?)",
                 (
                     (
@@ -191,12 +200,12 @@ class FrameLog:
                     for r in batch
                 ),
             )
-            db.execute(
+            await db.execute(
                 "DELETE FROM frames WHERE id <= (SELECT MAX(id) FROM frames) - ?",
                 (self.max_records,),
             )
 
-    async def _write(self, db: sqlite3.Connection) -> None:
+    async def _write(self, db: aiosqlite.Connection) -> None:
         try:
             stop = False
             while not stop:
@@ -227,8 +236,8 @@ class FrameLog:
                 if not batch:
                     continue
                 try:
-                    await asyncio.to_thread(self._insert, db, batch)
-                except (sqlite3.Error, OSError) as exc:
+                    await self._insert(db, batch)
+                except (aiosqlite.Error, OSError) as exc:
                     if self.error is None:
                         _LOGGER.exception("Could not write frame log")
                     self.error = type(exc).__name__
@@ -239,20 +248,21 @@ class FrameLog:
                     self.written += count
                     self.error = None
         finally:
-            await asyncio.to_thread(db.close)
+            await db.close()
 
-    def page(self, query: FrameRange, limit: int) -> Row:
+    async def page(self, query: FrameRange, limit: int) -> Row:
         if (
             query.start_at is not None
             and query.end_at is not None
             and query.start_at >= query.end_at
         ):
             raise ValueError("start_at must be earlier than end_at")
-        with closing(self._reader()) as db:
-            db.execute("BEGIN")  # Watermark and rows belong to the same read snapshot.
-            (identity,) = db.execute("SELECT identity FROM archive").fetchone()
-            (first,) = db.execute("SELECT MIN(id) FROM frames").fetchone()
-            (last,) = db.execute("SELECT MAX(id) FROM frames").fetchone()
+        async with self._reader() as db:
+            # The watermark and rows must belong to the same read snapshot.
+            await db.execute("BEGIN")
+            ((identity, first, last),) = await db.execute_fetchall(
+                "SELECT identity, (SELECT MIN(id) FROM frames), (SELECT MAX(id) FROM frames) FROM archive"
+            )
             through = (last or 0) if query.through_id is None else query.through_id
             if through > (last or 0):
                 raise ValueError("through_id is beyond the committed log")
@@ -271,13 +281,19 @@ class FrameLog:
                 if value is not None:
                     where.append(clause)
                     args.append(value)
-            rows = db.execute(
-                "SELECT id,record FROM frames WHERE "
-                + " AND ".join(where)
-                + " ORDER BY id LIMIT ?",
-                [*args, limit + 1],
-            ).fetchall()
-        records = [{"id": i, **json.loads(value)} for i, value in rows[:limit]]
+            rows = list(
+                await db.execute_fetchall(
+                    "SELECT id,record FROM frames WHERE "
+                    + " AND ".join(where)
+                    + " ORDER BY id LIMIT ?",
+                    [*args, limit + 1],
+                )
+            )
+
+        def unpack() -> list[Row]:
+            return [{"id": i, **json.loads(value)} for i, value in rows[:limit]]
+
+        records = await asyncio.to_thread(unpack) if rows else []
         return {
             "archive_id": identity,
             "oldest_id": first,

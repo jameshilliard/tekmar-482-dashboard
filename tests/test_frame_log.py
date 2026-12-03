@@ -6,12 +6,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import aiosqlite
 from tekmar_tn4 import Packet
 from tekmar_tn4.normal_trace import TracePacket
 from tekmar_tn4.packet import TYPE_NORMAL_TRACE, TYPE_TN4
 
 from tekmar_tn4_dashboard.feed import Feed
-from tekmar_tn4_dashboard.frame_log import FrameLog, FrameRange
+from tekmar_tn4_dashboard.frame_log import FrameLog, FrameRange, Row
 from tekmar_tn4_dashboard.frame_renderer import FrameRenderer, ReplayDecoder
 from tekmar_tn4_dashboard.main import main
 
@@ -61,22 +62,22 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
             return archive
 
         first = await record(3)
-        first_page = first.page(FrameRange(), 2)
+        first_page = await first.page(FrameRange(), 2)
         self.assertEqual(first_page["next_after_id"], 2)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         reopened = await record(2)
-        page = reopened.page(
+        page = await reopened.page(
             FrameRange(after_id=2, through_id=first_page["through_id"]), 10
         )
         self.assertEqual([r["id"] for r in page["records"]], [3])
         async with FrameLog(self.path, read_only=True) as reader:
-            all_rows = reader.page(FrameRange(), 10)
+            all_rows = await reader.page(FrameRange(), 10)
             self.assertTrue(all_rows["retention_truncated"])
             self.assertEqual([r["id"] for r in all_rows["records"]], [2, 3, 4, 5])
             self.assertEqual([r["seq"] for r in all_rows["records"]], [3, 4, 2, 3])
             self.assertNotEqual(first.run_id, reopened.run_id)
             with self.assertRaises(ValueError):
-                reader.page(FrameRange(through_id=6), 1)
+                await reader.page(FrameRange(through_id=6), 1)
 
     async def test_burst_overflow_is_a_durable_gap_not_a_blocking_write(self) -> None:
         with patch("tekmar_tn4_dashboard.frame_log._QUEUE", 1):
@@ -88,10 +89,72 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
                     for _ in range(3):
                         renderer._wire(Packet(6, b""), False)
                 self.assertEqual(feed.seq, 3)
-        rows = archive.page(FrameRange(), 5)["records"]
+        rows = (await archive.page(FrameRange(), 5))["records"]
         self.assertEqual(archive.dropped, 2)
         self.assertEqual(rows[-1]["fields"]["dropped"], 2)
         self.assertEqual(rows[-1]["name"], "Frame log gap")
+
+    async def test_reader_sees_committed_frames_while_writer_waits_for_lock(
+        self,
+    ) -> None:
+        feed = Feed()
+        renderer = FrameRenderer(feed)
+        async with FrameLog(self.path) as seed:
+            feed.frame_log = seed
+            renderer._wire(Packet(6, b""), False)
+        baseline = await seed.page(FrameRange(), 4)
+
+        async with FrameLog(self.path) as log, aiosqlite.connect(self.path) as locker:
+            feed.frame_log = log
+            entered = asyncio.Event()
+            write = log._insert
+
+            async def notify(db: aiosqlite.Connection, batch: list[Row]) -> None:
+                entered.set()
+                await write(db, batch)
+
+            await locker.execute("BEGIN IMMEDIATE")
+            with patch.object(log, "_insert", side_effect=notify):
+                renderer._wire(Packet(6, b""), False)
+                async with asyncio.timeout(3):
+                    await entered.wait()
+                    self.assertEqual(await log.page(FrameRange(), 4), baseline)
+                self.assertEqual(log.written, 0)
+                await locker.rollback()
+        self.assertEqual(log.written, 1)
+        self.assertEqual((await log.page(FrameRange(), 4))["latest_id"], 2)
+
+    async def test_failed_prune_rolls_back_insert_before_retry(self) -> None:
+        feed = Feed()
+        renderer = FrameRenderer(feed)
+        async with FrameLog(self.path, 1) as seed:
+            feed.frame_log = seed
+            renderer._wire(Packet(6, b""), False)
+        baseline = await seed.page(FrameRange(), 4)
+
+        async with (
+            FrameLog(self.path, 1) as log,
+            aiosqlite.connect(self.path) as control,
+        ):
+            feed.frame_log = log
+            await control.execute("""CREATE TRIGGER fail_prune BEFORE DELETE ON frames
+                BEGIN SELECT RAISE(ABORT, 'simulated prune failure'); END""")
+            failed = asyncio.Event()
+            with patch(
+                "tekmar_tn4_dashboard.frame_log._LOGGER.exception",
+                side_effect=lambda _: failed.set(),
+            ):
+                renderer._wire(Packet(6, b""), False)
+                async with asyncio.timeout(3):
+                    await failed.wait()
+                self.assertEqual(await log.page(FrameRange(), 4), baseline)
+            await control.execute("DROP TRIGGER fail_prune")
+            renderer._wire(Packet(6, b""), False)
+        self.assertEqual((log.written, log.dropped, log.error), (1, 1, None))
+        retained = (await log.page(FrameRange(), 4))["records"]
+        self.assertEqual(
+            [(r["id"], r["name"]) for r in retained], [(3, "Frame log gap")]
+        )
 
     async def test_full_vacuum_persists_and_reclaims_space_when_pruned(self) -> None:
         async def record(count: int, keep: int) -> None:
@@ -116,7 +179,7 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
             feed = Feed()
             feed.frame_log = log
             FrameRenderer(feed)._wire(Packet(6, b""), False)
-        original = log.page(FrameRange(), 4)
+        original = await log.page(FrameRange(), 4)
         for mode in ("INCREMENTAL", "NONE"):
             with self.subTest(mode=mode):
                 with closing(sqlite3.connect(self.path)) as db:
@@ -128,7 +191,7 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
                 async with FrameLog(self.path):
                     pass
                 async with FrameLog(self.path, read_only=True) as reader:
-                    self.assertEqual(reader.page(FrameRange(), 4), original)
+                    self.assertEqual(await reader.page(FrameRange(), 4), original)
 
     async def test_unrelated_database_and_missing_replay_file(self) -> None:
         with self.assertRaises(sqlite3.OperationalError):
@@ -172,7 +235,7 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
                     await failed.wait()
                 self.assertEqual(archive.status()["write_error"], "OperationalError")
             renderer._wire(Packet(6, b""), False)
-        rows = archive.page(FrameRange(), 10)["records"]
+        rows = (await archive.page(FrameRange(), 10))["records"]
         self.assertEqual(feed.seq, 2)
         self.assertEqual([r["direction"] for r in rows], ["host_rx", "gap"])
         self.assertEqual(rows[1]["fields"]["dropped"], 1)
@@ -203,8 +266,8 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
                 literal_header=True,
             )
             live._wire(Packet(6, bytes.fromhex("02 07010000 8000")), False)
-        stored = archive.page(FrameRange(), 10)["records"]
-        matched = archive.page(FrameRange(layer="host", port=1), 10)["records"]
+        stored = (await archive.page(FrameRange(), 10))["records"]
+        matched = (await archive.page(FrameRange(layer="host", port=1), 10))["records"]
         self.assertEqual([r["id"] for r in matched], [2])
         self.assertEqual(
             [r["wire_format"] for r in stored], ["tpck", "485", "raw", "raw", "tpck"]

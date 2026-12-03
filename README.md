@@ -188,7 +188,9 @@ to change retention. The archive uses [SQLite full auto-vacuum](https://www.sqli
 so pruning releases whole unused pages. An existing tekmarshark log without
 auto-vacuum is rebuilt once when opened for recording; allow temporary disk
 space for that rebuild. Read-only replay never converts a file.
-Writes are batched off the gateway event loop. Check `network_status.frame_log`
+The recorder batches writes on one `aiosqlite` connection. Archive queries use
+separate read-only connections, so replay never shares a write transaction.
+Check `network_status.frame_log`
 for queue depth, write failures and drops this run. Gateway, host and recorder
 gaps remain distinguishable. A sudden process or power loss can lose the
 uncommitted batch. Captures contain device traffic: keep them private.

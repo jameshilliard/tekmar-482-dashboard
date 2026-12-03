@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 
+import aiosqlite
 from fastapi.testclient import TestClient
 from tekmar_tn4 import CaptureGap, GatewayEndpoint, GatewayTraceGap, Packet
 
@@ -282,8 +283,8 @@ class McpHttpTests(unittest.TestCase):
         committed = threading.Event()
         write = archive._insert
 
-        def notify(*args: object) -> None:
-            write(*args)
+        async def notify(db: aiosqlite.Connection, batch: list[Row]) -> None:
+            await write(db, batch)
             committed.set()
 
         with (
