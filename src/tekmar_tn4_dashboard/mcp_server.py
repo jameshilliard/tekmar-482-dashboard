@@ -97,6 +97,7 @@ def diagnostics_server(feed: Feed) -> MCPServer:
             "features",
             "firmware_update",
             "panel",
+            "alert_inputs",
         )
         return {
             "gateway": {k: feed.status[k] for k in keys if k in feed.status},

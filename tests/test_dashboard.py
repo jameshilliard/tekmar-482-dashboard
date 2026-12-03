@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi.testclient import TestClient
 from tekmar_tn4 import (
@@ -21,6 +21,7 @@ from tekmar_tn4 import (
     PortTraffic,
     TekmarTn4Client,
     TrafficCounters,
+    TrpcCommand,
     TrpcPacket,
 )
 
@@ -31,7 +32,12 @@ from tekmar_tn4_dashboard.gateway import Gateway
 from tekmar_tn4_dashboard.main import default_baudrate, operator_key
 from tekmar_tn4_dashboard.native_layout import native_spans
 from tekmar_tn4_dashboard.operations import arguments, display_result
-from tekmar_tn4_dashboard.trace_view import native_quality, trpc_quality, trpc_spans
+from tekmar_tn4_dashboard.trace_view import (
+    native_quality,
+    trpc_quality,
+    trpc_spans,
+    trpc_view,
+)
 from tekmar_tn4_dashboard.wire_layout import diagram, group
 
 ENDPOINT = GatewayEndpoint.tcp("192.0.2.1", 3001)
@@ -45,6 +51,61 @@ class LaunchDefaultsTests(unittest.TestCase):
 
 
 class FeedTests(unittest.TestCase):
+    def test_local_alert_snapshot_and_reports_follow_wire_order(self) -> None:
+        gateway = Gateway(ENDPOINT)
+        feed = gateway.feed
+        active = TrpcPacket.from_bytes(bytes.fromhex("02 00100000 0101"))
+        clear = TrpcPacket.from_bytes(bytes.fromhex("04 00100000 0100"))
+        query = Mock(spec=TrpcCommand, method_id=0x1000)
+        query.to_message.return_value = TrpcPacket.from_bytes(
+            bytes.fromhex("01 00100000 01")
+        )
+        gateway._observe_alert(active, None)
+        self.assertIsNone(feed.status.get("alert_inputs"))
+        feed.status["alert_inputs"] = [None, None, None]
+        gateway._observe_alert(clear, query)
+        self.assertEqual(feed.status["alert_inputs"], [None, False, None])
+        gateway._observe_alert(active, None)
+        self.assertEqual(feed.snapshot()["status"]["alert_inputs"], [None, True, None])
+        wait = feed.changed
+        gateway._observe_alert(active, None)  # Periodic refresh, no state change.
+        gateway._observe_alert(clear, None)  # Unsolicited response, not a report.
+        query.to_message.return_value = TrpcPacket.from_bytes(
+            bytes.fromhex("01 00100000 02")
+        )
+        gateway._observe_alert(clear, query)  # Wrong echoed channel.
+        gateway._observe_alert(
+            TrpcPacket.from_bytes(bytes.fromhex("02 00100000 0109")), None
+        )
+        self.assertFalse(wait.is_set())
+        gateway._observe_alert(
+            TrpcPacket.from_bytes(bytes.fromhex("02 00100000 01ff")), None
+        )
+        self.assertTrue(wait.is_set())
+        self.assertEqual(feed.status["alert_inputs"], [None, None, None])
+
+    def test_485_alert_trace_identifies_bytes_without_marking_an_alert_as_an_error(
+        self,
+    ) -> None:
+        for wire, labels, quality in (
+            ("01 00100000 00", ["Input 1"], "good"),
+            ("02 00100000 0201", ["Input 3", "Alert"], "good"),
+            ("04 00100000 0100", ["Input 2", "Clear"], "good"),
+            ("04 00100000 00ff", ["Input 1", "Unknown"], "good"),
+            ("02 00100000 0202", ["Unrecognized alert fields"], "partial"),
+        ):
+            with self.subTest(wire=wire):
+                message = TrpcPacket.from_bytes(bytes.fromhex(wire))
+                packet = message.to_packet()
+                name, payload, status, _, _ = trpc_view(
+                    packet, message, local_alerts=True
+                )
+                self.assertEqual((name, status), ("AlertInput", quality))
+                params = payload["children"][-1]["children"]
+                self.assertEqual([f["label"] for f in params], labels)
+                self.assertEqual(trpc_view(packet, message)[2], "partial")
+                diagram(packet, payload)  # Every wire byte is accounted for.
+
     def capture(
         self,
         gateway: Gateway,

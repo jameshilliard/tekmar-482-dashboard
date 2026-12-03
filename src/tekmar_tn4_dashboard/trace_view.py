@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from tekmar_tn4 import (
+    ALERT_INPUT_METHOD,
+    AlertInput,
+    AlertInputReading,
     ErrorReason,
     ErrorSource,
     FailureReason,
@@ -401,12 +404,44 @@ def trpc_spans(packet: Packet, message: TrpcPacket) -> list[Span]:
     return result
 
 
+def _alert_fields(message: TrpcPacket) -> list[Span] | None:
+    body = message.extra
+    if not body or body[0] not in AlertInput:
+        return None
+    channel = span(body[:1], f"Input {body[0] + 1}", "field")
+    if message.service is TrpcService.REQUEST and len(body) == 1:
+        return [channel]
+    if (reading := AlertInputReading.from_message(message)) is None:
+        return None
+    label = {True: "Alert", False: "Clear", None: "Unknown"}[reading.active]
+    return [channel, span(body[1:], label, "field")]
+
+
 def trpc_view(
-    packet: Packet, message: TrpcPacket
+    packet: Packet, message: TrpcPacket, *, local_alerts: bool = False
 ) -> tuple[str, Span, str, str, str | None]:
     """Decode tRPC once, independent of its serial or TCP envelope."""
-    parts = trpc_spans(packet, message)
-    quality, reason, notice = trpc_quality(packet, message, parts)
+    if local_alerts and message.method_id == ALERT_INPUT_METHOD:
+        parts = [
+            span(packet.data[:1], message.service_name or "Service", "service"),
+            span(packet.data[1:5], "AlertInput", "header"),
+        ]
+        if fields := _alert_fields(message):
+            parts.extend(fields)
+            quality, reason = "good", "Recognized 485 alert input fields"
+        else:
+            if message.extra:
+                parts.append(
+                    span(message.extra, "Unrecognized alert fields", "unknown")
+                )
+            quality, reason = (
+                "partial",
+                "Unrecognized 485 alert input service or payload",
+            )
+        notice = None
+    else:
+        parts = trpc_spans(packet, message)
+        quality, reason, notice = trpc_quality(packet, message, parts)
     children = parts[:2]
     children[0]["column"] = "service"
     children[1]["column"] = "method"

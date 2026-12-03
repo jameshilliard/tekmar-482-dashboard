@@ -28,6 +28,12 @@ original native UART packets alongside tRPC. Stock UART records use bus
 masks and 100 ms timestamps. The dashboard shows those copies on the host
 side; only the independent Normal trace counts actual bus traffic.
 
+On a 485 the network monitor also shows the three local alert inputs,
+separate from the field buses. Normal mode reads them once on connection
+and then follows change and refresh reports; no bus scan or polling is
+needed. **Alert** and **Clear** include the physical Make/Break switch
+setting. No reading, a lost connection or Raw mode is never shown as clear.
+
 On every connection the dashboard checks the build bundled with the Python
 client. It leaves a matching gateway alone, updates an older custom build,
 and provisions a positively identified bootloader with a matching board

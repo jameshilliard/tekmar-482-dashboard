@@ -9,6 +9,8 @@ from functools import partial
 from typing import Any
 
 from tekmar_tn4 import (
+    AlertInput,
+    AlertInputReading,
     BridgeFeature,
     BridgeManagement,
     BridgeMode,
@@ -17,6 +19,7 @@ from tekmar_tn4 import (
     ErrorReason,
     ErrorReporting,
     ErrorSource,
+    FirmwareTarget,
     GatewayEndpoint,
     GatewayTraceGap,
     NativeFrame,
@@ -30,6 +33,7 @@ from tekmar_tn4 import (
     TraceRx,
     TraceTx,
     TrafficCounters,
+    TrpcCommand,
     TrpcMethod,
     TrpcPacket,
     TrpcService,
@@ -116,6 +120,7 @@ class Gateway:
                 connection="connecting",
                 model=None,
                 profile=None,
+                alert_inputs=None,
                 trace=False,
                 errors=False,
             )
@@ -149,6 +154,9 @@ class Gateway:
                             model=info.model,
                             profile=info.profile,
                             revision=info.revision or "unversioned",
+                            alert_inputs=[None for _ in AlertInput]
+                            if info.target == FirmwareTarget.GATEWAY_485.value
+                            else None,
                         )
                         caps = await bridge.identify()
                         self.configure_ports(caps.field_ports)
@@ -210,6 +218,7 @@ class Gateway:
                 )
             finally:
                 self.client = self.raw = self.diagnostics = self.traffic = None
+                self.feed.status["alert_inputs"] = None
             await asyncio.sleep(delay)
             delay = min(15, delay * 2)
 
@@ -232,6 +241,10 @@ class Gateway:
         self, stack: AsyncExitStack, client: TekmarTn4Client, flags: BridgeFeature
     ) -> None:
         manager = BridgeManagement(client)
+        has_local_alerts = self.feed.status.get("alert_inputs") is not None
+        if has_local_alerts:
+            # Seed replies and unsolicited reports must be applied in receive order.
+            stack.enter_context(client.session.observe_messages(self._observe_alert))
         self.traffic = manager.traffic if flags & BridgeFeature.TRAFFIC_COUNTS else None
         self.diagnostics = (
             manager.error_reporting if flags & BridgeFeature.ERROR_REPORTING else None
@@ -242,6 +255,13 @@ class Gateway:
         else:
             trace = NormalTrace(512)
             stack.enter_context(client.session.trace_packets(trace))
+        if has_local_alerts:
+            try:
+                await manager.read_alert_inputs()
+            except (TimeoutError, ProtocolError) as err:
+                self.feed.publish(
+                    "system", "info", "485 alert snapshot incomplete", notice=str(err)
+                )
         self.client = client
         stack.enter_context(self.compat.attach(client))
         stack.enter_context(
@@ -272,6 +292,23 @@ class Gateway:
                     stock_link.cancel()
                 if identify is not None:
                     identify.cancel()
+
+    def _observe_alert(self, message: TrpcPacket, command: TrpcCommand | None) -> None:
+        reading = AlertInputReading.from_message(message)
+        states = self.feed.status.get("alert_inputs")
+        if reading is None or states is None:
+            return
+        if message.service is TrpcService.RESPONSE_REQUEST and (
+            command is None
+            or command.method_id != message.method_id
+            or command.to_message().extra != bytes([reading.channel])
+        ):
+            return
+        if states[reading.channel] is not reading.active:
+            updated = states.copy()
+            updated[reading.channel] = reading.active
+            self.feed.status["alert_inputs"] = updated
+            self.feed.wake()
 
     async def _capture(
         self, stack: AsyncExitStack, source: Coroutine[Any, Any, None], *, traced: bool
@@ -482,7 +519,11 @@ class Gateway:
         *,
         literal_header: bool = False,
     ) -> None:
-        name, payload, quality, why, notice = trpc_view(packet, sample)
+        name, payload, quality, why, notice = trpc_view(
+            packet,
+            sample,
+            local_alerts=self.feed.status.get("alert_inputs") is not None,
+        )
         peer = None
         if (
             self.vendor

@@ -275,7 +275,8 @@ label {
 }
 .ports {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .port {
@@ -306,6 +307,44 @@ label {
   width: 100%;
   height: 34px;
   margin-top: 5px;
+}
+.contact-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.contact-list > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+.contact-list dt,
+.contact-list dd {
+  border: 0;
+  padding: 0;
+}
+.contact-list dt {
+  font-weight: 600;
+  color: var(--ink);
+}
+.contact-list small {
+  display: block;
+  font-weight: 400;
+  color: var(--muted);
+}
+.contact-list dd {
+  font: 600 0.85rem var(--mono);
+  color: var(--muted);
+}
+.contact-list dd[data-state="Clear"] {
+  color: var(--green);
+}
+.contact-list dd[data-state="Alert"] {
+  color: #a53b05;
 }
 .tools {
   margin: 24px 0 8px;
@@ -698,6 +737,11 @@ dialog input[name="key"] {
   }
 }
 @media (max-width: 540px) {
+  .contact-list > div {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
   .rail nav button {
     font-size: 0;
     min-width: 36px;

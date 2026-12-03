@@ -206,10 +206,27 @@ function spark(canvas, activity) {
 function busLabel(port) {
   return port === 0 && state.status.model === 485 ? "Boiler (0)" : "Bus " + port;
 }
+function renderAlertInputs(st) {
+  const panel = $("#alert-inputs");
+  panel.hidden = !Array.isArray(st.alert_inputs);
+  if (panel.hidden) return;
+  const online = connected && st.connection === "online";
+  const raw = online && st.mode === "raw";
+  $("#alert-inputs-source").textContent = raw ? "Unavailable in Raw mode" : "485 gateway";
+  $$("dd", panel).forEach((cell, i) => {
+    const active = online && !raw ? st.alert_inputs[i] : null;
+    const label = active === true ? "Alert" : active === false ? "Clear" : "Unknown";
+    if (cell.dataset.state !== label) {
+      cell.dataset.state = label;
+      cell.textContent = label;
+    }
+  });
+}
 function render() {
   if (!paused) shown = state;
   configurePortControls(state.ports.map((p) => p.port));
   const st = state.status;
+  renderAlertInputs(st);
   const fw = st.firmware_update;
   const manual = fw === "manual",
     noImage = fw === "missing_image" || fw === "stock_missing_image";
@@ -912,9 +929,11 @@ function connect() {
       device_details: patch("device_details", m.devices),
     });
     if (!paused) render();
+    else renderAlertInputs(state.status);
   };
   ws.onclose = () => {
     connected = false;
+    state.status.alert_inputs?.fill(null);
     render();
     setTimeout(connect, retry);
     retry = Math.min(8000, retry * 2);
