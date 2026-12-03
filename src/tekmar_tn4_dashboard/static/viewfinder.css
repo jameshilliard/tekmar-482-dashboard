@@ -1,7 +1,6 @@
 .vf-bar,
 .vf-pager,
 .vf-heading,
-.vf-tabs,
 #vf-paging {
   display: flex;
   align-items: center;
@@ -13,12 +12,14 @@
   padding-block: 0.45rem;
 }
 .vf-bar {
-  border-bottom: 1px solid var(--line);
+  padding: 3px 4px 0;
+  background: var(--tab-rail);
+  border-bottom: 1px solid var(--tab-line);
 }
 .vf-tabs {
+  align-self: stretch;
   flex-wrap: wrap;
 }
-.vf-tabs a,
 .vf-permalink {
   display: inline-flex;
   align-items: center;
@@ -27,20 +28,13 @@
   color: var(--muted);
   font-weight: 600;
 }
-.vf-tabs a {
-  padding: 0.5rem 0.65rem;
-  border-bottom: 3px solid transparent;
-}
-.vf-tabs a[aria-current] {
-  color: #075b45;
-  border-color: #118661;
-}
 #vf-filters {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
   gap: 0.5rem 0.9rem;
   padding-block: 0.7rem;
+  background: var(--tab-paper);
 }
 #vf-filters label {
   display: grid;

@@ -1,9 +1,10 @@
 // Only associate native paths and tHA inventory when the confirmed model and
 // port match and there is exactly one such path for the address.
-const pathLabel = (key) =>
-  key.startsWith("tha:")
-    ? "tHA " + key.slice(4)
-    : "Bus " + key.replace(":", " · ");
+const pathLabel = (key, rowPort = null) => {
+  if (key.startsWith("tha:")) return "tHA " + key.slice(4);
+  if (rowPort != null && key.startsWith(rowPort + ":")) return key.slice(key.indexOf(":") + 1);
+  return "Bus " + key.replace(":", " · ");
+};
 
 export function inventoryPaths(devices, peers) {
   const paths = new Map();
@@ -135,7 +136,7 @@ export class Endpoints {
     this.select.value = key;
     if (notify) this.onChange();
   }
-  fill(box, e) {
+  fill(box, e, rowPort = null) {
     box.replaceChildren();
     for (const [role, keys] of Object.entries(e.endpoints || {})) {
       for (const key of keys.slice(0, 2)) {
@@ -147,7 +148,7 @@ export class Endpoints {
           path = document.createElement("small");
         model.textContent = this.labels.get(key) || "Unidentified";
         path.textContent =
-          (role === "device" ? "" : role + " ") + pathLabel(key);
+          (role === "device" ? "" : role + " ") + pathLabel(key, rowPort);
         b.append(model, path);
         b.onclick = (ev) => {
           ev.stopPropagation();

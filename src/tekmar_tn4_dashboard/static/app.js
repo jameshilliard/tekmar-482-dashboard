@@ -549,7 +549,7 @@ function updateRefreshButtons() {
   for (const p of blockPanels) p.button.disabled = busy || !p.canRefresh;
 }
 function deviceSections(groups) {
-  const root = el("div", null, "device-sections"), nav = el("div", null, "device-switch");
+  const root = el("div", null, "device-sections"), nav = el("div", null, "device-switch panel-tabs");
   root.append(nav);
   const panels = [];
   for (const [label, elements] of groups) {

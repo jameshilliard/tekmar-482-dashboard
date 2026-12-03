@@ -142,8 +142,11 @@ connected browser or host. Port totals
 include invalid RX and non-addressed TX; device totals include valid RX and
 explicitly unicast block TX, split by link outcome. Counts restart at boot.
 
-Protocol fields occupy fixed columns. Open a frame for one nested, wire-order
-diagram with escaped bytes, offsets and bit ranges. Green marks decoded data;
+The tN4 trace gives the payload the most space. The bus byte is shown once
+beside RX/TX. Under the end device, four header octets summarize priority,
+message ID, source subnet, and source node with payload length. Open a frame
+for the full wire-order diagram with escaped bytes, offsets and bit ranges.
+Green marks decoded data;
 amber hatching marks the specific unresolved bits or bytes. Red means invalid
 data, not a correctly decoded device fault, which gets a separate notice.
 Known payload flags show their meaning alongside the bit position and binary

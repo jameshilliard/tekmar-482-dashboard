@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 
+from check_trace_ui import check_trace_layout
 from check_viewfinder_ui import serve
 from playwright.sync_api import expect, sync_playwright
 from tekmar_tn4 import (
@@ -20,6 +21,7 @@ from tekmar_tn4 import (
     NativeFrame,
     NativeMessage,
     NativePath,
+    Packet,
     TekmarTn4Client,
     TrafficCounters,
     TxResult,
@@ -27,6 +29,7 @@ from tekmar_tn4 import (
 )
 
 from tekmar_tn4_dashboard.feed import Feed
+from tekmar_tn4_dashboard.frame_renderer import FrameRenderer
 from tekmar_tn4_dashboard.gateway import Gateway
 
 
@@ -78,6 +81,24 @@ def main() -> None:
         for width, height in ((1440, 900), (1024, 768), (390, 844)):
             gateway = Gateway(GatewayEndpoint.tcp("192.0.2.1", 3001))
             feed = gateway.feed
+            trace = FrameRenderer(feed, observe_devices=False)
+            trace._wire(
+                Packet(0xD0, bytes.fromhex("00 00 2a000000 ca352f00 01")), False
+            )
+            rx_seq = feed.seq
+            trace._wire(
+                Packet(1, bytes.fromhex("04 02 00000000 02 0800 aa")),
+                False,
+                literal_header=True,
+            )
+            invalid_seq = feed.seq
+            trace._wire(
+                Packet(
+                    0xD0,
+                    bytes.fromhex("01 01 2b000000 76f00608 00032b0a06000000 06 00"),
+                ),
+                False,
+            )
             feed.status.update(
                 connection="online", mode="normal", features=["block_transfers"]
             )
@@ -230,6 +251,31 @@ def main() -> None:
                 )
                 try:
                     page.goto(url)
+                    check_trace_layout(page)
+                    rx = page.locator(f'#trace-tn4 tr[data-seq="{rx_seq}"]')
+                    expect(rx.locator(".endpoint-links")).to_contain_text("from 52:1C")
+                    expect(rx.locator("td[data-col=record]")).not_to_contain_text("Bus")
+                    expect(rx.get_by_text("Bus 0", exact=True)).to_have_count(1)
+                    header = rx.locator("td[data-col=endpoint] [data-part=header]")
+                    expect(header.locator(".field-label")).to_have_text(
+                        ["P3", "0x0A3", "S52", "N3C·0B"]
+                    )
+                    expect(header.locator(".wire-byte code")).to_have_text(
+                        ["2F", "CA", "2F", "35", "2F", "2F", "00"]
+                    )
+                    expect(header.locator(".bit-group")).to_have_count(0)
+                    bad = page.locator(f'#trace-tn4 tr[data-seq="{invalid_seq}"]')
+                    expect(
+                        bad.locator(".endpoint-link, [data-part=header]")
+                    ).to_have_count(0)
+                    expect(bad.get_by_text("Bus 2", exact=True)).to_have_count(1)
+                    expect(
+                        bad.locator("td[data-col=payload] .wire-byte code")
+                    ).to_have_text("AA")
+                    if args.screenshots:
+                        page.locator(".trace-pane").screenshot(
+                            path=args.screenshots / f"trace-layout-{width}.png"
+                        )
                     page.locator(f'[data-device="tha:{address}"] button').first.click()
                     modal = page.locator("#detail")
                     expect(modal.locator(".device-switch button")).to_have_text(

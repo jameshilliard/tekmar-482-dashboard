@@ -705,4 +705,16 @@ def native_spans(
     ]
     if uncertain:
         payload["unknown_notes"] = uncertain
-    return group("tN4 header", result[:4], column="header"), payload
+    header_bytes = result[:4]
+    for byte, caption in zip(
+        header_bytes,
+        (
+            f"P{message.priority}",
+            f"0x{message.message_id:03X}",
+            f"S{message.source.subnet:02X}",
+            f"N{message.source.node:02X}·{len(message.payload)}B",
+        ),
+        strict=True,
+    ):
+        byte["compact_label"] = caption
+    return group("tN4 header", header_bytes, column="header"), payload

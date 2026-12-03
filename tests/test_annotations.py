@@ -189,6 +189,22 @@ class AnnotationTests(unittest.TestCase):
         self.assertEqual(event["quality"], "error")
         self.assertIn("crc", event["reason"])
 
+    def test_compact_trace_labels_keep_wire_header_and_record_bus(self) -> None:
+        gw = Gateway(ENDPOINT)
+        gw._wire(Packet(0xD0, bytes.fromhex("00 00 2a000000 ca352f00 01")), False)
+        record, header, payload, _ = gw.feed.events[-1]["layout"][3]["children"]
+        self.assertEqual(
+            [(f["label"], f.get("column")) for f in record["children"]],
+            [("RX", None), ("Bus 0", "bus"), ("Gateway: 42 ms", None)],
+        )
+        self.assertEqual(
+            [f["compact_label"] for f in header["children"]],
+            ["P3", "0x0A3", "S52", "N3C·0B"],
+        )
+        self.assertEqual([f["end"] for f in header["children"]], [11, 13, 15, 16])
+        self.assertTrue(all(f["bits"] for f in header["children"]))
+        self.assertFalse(payload["children"])
+
     def test_unmapped_bits_are_distinguished_from_mapped_neighbors(self) -> None:
         for ident, raw in [(0x123, "2f"), (0x36F, "80 01 25 1006 00 0000")]:
             frame = NativeFrame(

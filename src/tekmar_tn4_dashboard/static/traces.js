@@ -7,9 +7,9 @@ import { wireDiagram } from "./wire.js";
 const layouts = {
   tn4: [
     ["stamp", "Time / #"],
-    ["io", "Gateway I/O"],
+    ["io", "I/O / Bus"],
+    ["endpoint", "End device / header"],
     ["message", "Message"],
-    ["header", "tN4 header"],
     ["payload", "tN4 payload"],
     ["record", "Trace record"],
     ["framing", "TPCK framing"],
@@ -17,6 +17,7 @@ const layouts = {
   trpc: [
     ["stamp", "Time / #"],
     ["io", "Gateway I/O"],
+    ["endpoint", "End device"],
     ["service", "Service"],
     ["method", "Method"],
     ["payload", "Parameters"],
@@ -25,6 +26,7 @@ const layouts = {
   gateway: [
     ["stamp", "Time / #"],
     ["io", "Gateway I/O"],
+    ["endpoint", "End device"],
     ["message", "Event"],
     ["payload", "Event details"],
     ["framing", "TPCK framing"],
@@ -43,6 +45,14 @@ function label(tag, value, cls) {
   el.textContent = value;
   if (cls) el.className = cls;
   return el;
+}
+function messageName(name) {
+  const title = document.createElement("strong");
+  for (const word of name.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/)) {
+    if (title.hasChildNodes()) title.append(document.createElement("wbr"));
+    title.append(word);
+  }
+  return title;
 }
 function rowFor(e, columns, open, directory) {
   const row = document.createElement("tr"),
@@ -69,16 +79,24 @@ function rowFor(e, columns, open, directory) {
       : direction === "TX"
         ? "Transmitted by the gateway"
         : "Gateway event";
-  cells.io.append(io);
-  if (e.port != null) cells.io.append(label("small", "Bus " + e.port));
-  if (cells.message) cells.message.append(label("strong", e.name));
-  directory.fill(cells.endpoint, e);
+  const bus = label("div", "", "trace-bus"), links = label("div", "", "endpoint-links");
+  cells.io.append(io, bus);
+  cells.endpoint.append(links);
+  if (cells.message) cells.message.append(messageName(e.name));
+  directory.fill(links, e, e.port);
   row.dataset.directory = directory.version;
-  if (e.layout) wireDiagram(e, false, cells);
-  else if (e.fields && Object.keys(e.fields).length)
+  if (e.layout) {
+    const columns = {...cells, bus};
+    if (row.dataset.protocol === "tn4") columns.header = cells.endpoint;
+    wireDiagram(e, false, columns);
+  } else if (e.fields && Object.keys(e.fields).length)
     cells.payload.append(parameters(e.fields));
+  if (!bus.hasChildNodes()) {
+    if (e.port != null) bus.append(label("small", "Bus " + e.port));
+    else bus.remove();
+  }
   const summary = cells.message || cells.method;
-  if (!summary.hasChildNodes()) summary.append(label("strong", e.name));
+  if (!summary.hasChildNodes()) summary.append(messageName(e.name));
   summary.append(badge(e));
   if (e.notice) summary.append(label("small", e.notice, "reported-notice"));
   if (["error", "partial"].includes(verdict(e)) && e.reason)
@@ -106,9 +124,7 @@ export class TraceTabs {
     this.views = new Map();
     const buttons = [...root.querySelectorAll("[role=tab]")];
     for (const [i, button] of buttons.entries()) {
-      const key = button.dataset.protocol,
-        columns = [...layouts[key]];
-      columns.splice(2, 0, ["endpoint", "End device"]);
+      const key = button.dataset.protocol, columns = layouts[key];
       const node = root
         .querySelector("template")
         .content.firstElementChild.cloneNode(true);
@@ -138,8 +154,7 @@ export class TraceTabs {
         (row, e) => {
           if (Number(row.dataset.directory) !== this.devices.version) {
             this.devices.fill(
-              row.querySelector("[data-col=endpoint] .cell-fields"),
-              e,
+              row.querySelector(".endpoint-links"), e, e.port,
             );
             row.dataset.directory = this.devices.version;
           }

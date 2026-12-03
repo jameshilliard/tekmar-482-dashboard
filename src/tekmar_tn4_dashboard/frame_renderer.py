@@ -129,7 +129,9 @@ class FrameRenderer:
 
     @staticmethod
     def _prefix(kind: str, port: int, ms: int | None = None) -> list[Span]:
-        prefix = [field(1, kind, "service"), field(1, f"Bus {port}", "envelope")]
+        bus = field(1, f"Bus {port}", "envelope")
+        bus["column"] = "bus"
+        prefix = [field(1, kind, "service"), bus]
         if ms is not None:
             prefix.append(field(4, f"Gateway: {ms} ms", "envelope"))
         return prefix

@@ -43,9 +43,18 @@ export function wireDiagram(event, inspect = false, columns = null, wireOffset =
       const section = element("div", "wire-group");
       section.dataset.label = node.label;
       if (node.column) section.dataset.part = node.column;
+      if (node.column === "header" && columns?.header) {
+        section.setAttribute("role", "group");
+        section.setAttribute("aria-label", node.label);
+      }
       section.append(element("span", "wire-legend", node.label));
       const children = element("div", "wire-fields");
-      for (const child of node.children) children.append(draw(child));
+      for (const child of node.children) {
+        // The live row presents the captured bus byte alongside RX/TX.
+        // The inspector keeps it nested in the record, in wire order.
+        const box = child.column === "bus" && columns?.bus ? columns.bus : children;
+        box.append(draw(child));
+      }
       if (!node.children.length && !node.notes)
         children.append(element("span", "no-bytes", "Empty"));
       if (node.notes) {
@@ -91,7 +100,13 @@ export function wireDiagram(event, inspect = false, columns = null, wireOffset =
       digits.append(octet);
       at++;
     }
-    leaf.append(digits, element("small", "field-label", node.label));
+    const compact = columns?.header && node.compact_label;
+    leaf.append(digits, element("small", "field-label", compact || node.label));
+    if (compact) {
+      const fields = (node.bits || []).map(b => "b" + b.hi + ":" + b.lo + " " + b.label);
+      leaf.title = [node.label, ...fields, leaf.title].join(" · ");
+      return leaf;
+    }
     if (node.bits?.length) {
       const groups = element("span", "bit-groups");
       const value = parseInt(bytes[at - 1], 16);

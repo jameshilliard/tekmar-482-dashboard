@@ -11,6 +11,39 @@ from pathlib import Path
 from playwright.sync_api import Page, WebSocketRoute, expect, sync_playwright
 
 
+def check_trace_layout(page: Page) -> None:
+    native = page.locator("#trace-tn4")
+    expect(
+        native.get_by_role("columnheader", name="End device / header")
+    ).to_be_visible()
+    expect(native.locator("th[data-col=header]")).to_have_count(0)
+    widths = native.locator("th").evaluate_all(
+        "cells => Object.fromEntries(cells.map(c => [c.dataset.col, c.getBoundingClientRect().width]))"
+    )
+    payload = widths.pop("payload")
+    assert payload > 2 * max(widths.values()), widths
+    assert payload / native.locator("table").evaluate("t => t.clientWidth") >= 0.4, (
+        widths
+    )
+    if page.viewport_size["width"] <= 608:
+        visible = native.locator('th[data-col="payload"]').evaluate(
+            "c => Math.min(c.getBoundingClientRect().right, c.closest('.trace-scroll').clientWidth) - c.getBoundingClientRect().left"
+        )
+        assert visible >= 100, visible
+    for name in ("tRPC", "Gateway", "tN4"):
+        tab = page.get_by_role("tab", name=name, exact=True)
+        tab.click()
+        expect(tab).to_have_attribute("aria-selected", "true")
+        join, fill, panel_fill, edge, side = tab.evaluate("""t => {
+            const panel = document.getElementById(t.getAttribute('aria-controls'));
+            const s = getComputedStyle(t), p = panel.querySelector('.trace-toolbar');
+            return [t.getBoundingClientRect().bottom - p.getBoundingClientRect().top, s.backgroundColor,
+                getComputedStyle(p).backgroundColor, s.borderBottomColor, s.borderLeftColor];
+        }""")
+        assert abs(join) < 2, (name, join)
+        assert fill == panel_fill == edge != side, (name, fill, panel_fill, edge, side)
+
+
 def check_boards(page: Page, url: str, screenshots: Path | None) -> None:
     sockets: list[WebSocketRoute] = []
     failures: list[str] = []
@@ -86,6 +119,8 @@ def check_boards(page: Page, url: str, screenshots: Path | None) -> None:
     )
     rows = page.locator("#trace-tn4 tbody tr[data-seq]")
     expect(rows).to_have_count(3)
+    check_trace_layout(page)
+    expect(rows.first.locator("td[data-col=io]")).to_contain_text("Bus 1")
     for quality in ("partial", "error", "good"):
         page.locator("#quality-filter").select_option(quality)
         expect(rows).to_have_count(1)
@@ -188,15 +223,20 @@ def check(page: Page, url: str, screenshots: Path | None) -> None:
     expect(page.get_by_role("tab", name="tN4", exact=True)).to_have_attribute(
         "aria-selected", "true"
     )
-    row = native.locator("tr:has(.bit-group)").first
+    check_trace_layout(page)
+    row = native.locator("tr:has(td[data-col=endpoint] [data-part=header])").first
     row.wait_for()
-    for col in ("header", "payload", "record", "framing"):
+    for col in ("endpoint", "payload", "record", "framing"):
         positions = native.locator(
             f'tbody tr[data-seq] > td[data-col="{col}"]'
         ).evaluate_all(
             "els=>new Set(els.map(el=>Math.round(el.getBoundingClientRect().left))).size"
         )
         assert positions == 1, (col, positions)
+    expect(row.locator(".endpoint-links")).not_to_contain_text("Bus ")
+    expect(row.locator("td[data-col=record]")).not_to_contain_text("Bus ")
+    expect(row.locator(".trace-bus .field-label")).to_contain_text("Bus ")
+    expect(row.locator("[data-part=header] .bit-group")).to_have_count(0)
     source = row.evaluate("""r => {
         const octets=[...r.querySelectorAll('.wire-byte')].sort((a,b)=>parseInt(a.dataset.offset,16)-parseInt(b.dataset.offset,16));
         r.click();

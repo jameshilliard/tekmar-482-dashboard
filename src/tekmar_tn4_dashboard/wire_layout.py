@@ -20,6 +20,7 @@ class Bit(TypedDict):
 class Span(TypedDict):
     label: str
     kind: str
+    compact_label: NotRequired[str]
     size: NotRequired[int]  # Logical width, replaced by the exclusive wire end.
     end: NotRequired[int]
     children: NotRequired[list["Span"]]

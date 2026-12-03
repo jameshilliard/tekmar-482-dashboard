@@ -10,6 +10,9 @@
   --muted: #52645f;
   --line: #d5ddda;
   --green: #087759;
+  --tab-rail: #e8eeeb;
+  --tab-line: #a4b6af;
+  --tab-paper: #fff;
   --rail: #1a2423;
   --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
@@ -645,6 +648,47 @@ dialog input[name="key"] {
 .op-tabs {
   flex-wrap: wrap;
 }
+.panel-tabs {
+  display: flex;
+  align-items: end;
+  gap: 2px;
+}
+.panel-tabs > :is(button, a) {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: 7px 7px 0 0;
+  background: transparent;
+  color: #445850;
+  font: 600 .83rem/1.2 system-ui, sans-serif;
+  text-decoration: none;
+}
+.panel-tabs > :where(button, a):hover { background: #dbe6e1; }
+.panel-tabs > :is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]) {
+  z-index: 1;
+  bottom: -1px;
+  background: var(--tab-paper);
+  border-color: var(--tab-line);
+  border-bottom-color: var(--tab-paper);
+  box-shadow: inset 0 3px #167153;
+  color: #084f3b;
+}
+.panel-tabs > :focus-visible { outline: 2px solid #10699a; outline-offset: -5px; }
+:is(.op-tabs, .device-switch) {
+  padding: 3px 3px 0;
+  background: var(--tab-rail);
+  border-bottom: 1px solid var(--tab-line);
+}
+:is(#operations > .work-form, .device-sections > section) {
+  background: var(--tab-paper);
+  display: flow-root;
+}
+:is(#operations > .work-form, .device-sections > section)[hidden] { display: none; }
 [hidden] {
   display: none !important;
 }
