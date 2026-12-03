@@ -241,6 +241,51 @@ class FeedTests(unittest.TestCase):
                 if last == "Native frame":
                     self.assertEqual(len(spans[-1]["children"]), 2)
 
+    def test_build_response_maps_the_target_and_revision(self) -> None:
+        revision = b"0123456789abcdef" * 2 + b"01234567"
+        for target, model, profile, text, label in (
+            ("e2010200", 482, 2, revision, revision.decode()),
+            ("e5010100", 485, 1, b"unversioned".ljust(40, b"\0"), "unversioned"),
+        ):
+            with self.subTest(model=model):
+                packet = Packet(
+                    6,
+                    bytes.fromhex("04 04f04b54")
+                    + b"TEKMARFW"
+                    + bytes.fromhex(target)
+                    + text,
+                )
+                msg = TrpcPacket.from_packet(packet)
+                spans = trpc_spans(packet, msg)
+                self.assertEqual(
+                    [(s["size"], s["label"]) for s in spans[2:]],
+                    [
+                        (8, "Signature: TEKMARFW"),
+                        (2, f"Model: {model}"),
+                        (2, f"Hardware profile: {profile}"),
+                        (40, f"Revision: {label}"),
+                    ],
+                )
+                self.assertEqual(trpc_quality(packet, msg, spans)[0], "good")
+                diagram(packet, group("tRPC", spans))
+
+    def test_build_requires_a_complete_identity_on_reply_only(self) -> None:
+        for service, body, quality in [
+            (1, b"", "good"),
+            (4, b"", "error"),
+            (4, b"TEKMARFW", "partial"),
+            (4, b"0" * 40, "partial"),
+            (4, b"TEKMARFW" + bytes.fromhex("e5010100") + b"!" * 40, "partial"),
+        ]:
+            with self.subTest(service=service, body=body):
+                packet = Packet(6, bytes([service]) + bytes.fromhex("04f04b54") + body)
+                msg = TrpcPacket.from_packet(packet)
+                spans = trpc_spans(packet, msg)
+                self.assertEqual(trpc_quality(packet, msg, spans)[0], quality)
+                if quality == "partial":
+                    self.assertEqual(spans[-1]["coverage"], "unknown")
+                diagram(packet, group("tRPC", spans))
+
     def test_block_bitmap_and_continuation_map_to_their_exact_wire_bytes(self) -> None:
         for wire, label, expected in [
             ("010ff04b54 02120100004003000000", "Node mask: 0x40000001 (1, 31)", 4),

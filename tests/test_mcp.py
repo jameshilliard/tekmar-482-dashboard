@@ -154,9 +154,17 @@ class McpHttpTests(unittest.TestCase):
             },
         )
         self.assertTrue(all(t["annotations"]["readOnlyHint"] for t in tools))
-        gateway.feed.state("Connected", connection="online", mode="normal", trace=True)
+        gateway.feed.state(
+            "Connected",
+            connection="online",
+            mode="normal",
+            trace=True,
+            model=485,
+            profile=1,
+        )
+        status = self.tool(client, "network_status")["gateway"]
         self.assertEqual(
-            self.tool(client, "network_status")["gateway"]["mode"], "normal"
+            (status["mode"], status["model"], status["profile"]), ("normal", 485, 1)
         )
         self.assertEqual(client.get("/").status_code, 200)
         self.assertEqual(client.get("/api/state").json()["status"]["mode"], "normal")

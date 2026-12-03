@@ -93,6 +93,8 @@ def diagnostics_server(feed: Feed) -> MCPServer:
             "baudrate",
             "transport",
             "firmware",
+            "model",
+            "profile",
             "revision",
             "features",
             "firmware_update",

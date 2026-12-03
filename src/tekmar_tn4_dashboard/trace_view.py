@@ -9,6 +9,7 @@ from tekmar_tn4 import (
     ErrorReason,
     ErrorSource,
     FailureReason,
+    FirmwareInfo,
     GatewayErrorCounter,
     NativeAddress,
     NativeFrame,
@@ -160,8 +161,6 @@ def management_fields(message: TrpcPacket) -> list[tuple[int, str]] | None:
                 (4, "Pin mask"),
                 (4, "Testing"),
             ]
-        if method == BridgeMethod.BUILD and body and body.isascii():
-            return [(len(body), "Build")]
     if service in {TrpcService.UPDATE, TrpcService.RESPONSE_UPDATE}:
         if method == BridgeMethod.MODE and body in (b"\0\0", b"\x01\0", b"\x01\x01"):
             return [
@@ -209,6 +208,12 @@ def trpc_quality(
     packet: Packet, message: TrpcPacket, parts: list[Span]
 ) -> tuple[str, str, str | None]:
     notice = None
+    if (
+        message.method_id == BridgeMethod.BUILD
+        and message.service is TrpcService.RESPONSE_REQUEST
+        and not message.extra
+    ):
+        return "error", "Missing firmware identity record", None
     if message.method_id == BridgeMethod.ERROR:
         if len(message.extra) != 5:
             return "error", "Invalid gateway rejection length", None
@@ -346,6 +351,32 @@ def trpc_spans(packet: Packet, message: TrpcPacket) -> list[Span]:
         result[0]["coverage"] = "unknown"
     if message.method_name is None and message.method_id not in BridgeMethod:
         result[1]["coverage"] = "unknown"
+    if (
+        message.method_id == BridgeMethod.BUILD
+        and message.service is TrpcService.RESPONSE_REQUEST
+    ):
+        body = message.extra
+        try:
+            info = FirmwareInfo.decode(body)
+        except ValueError:
+            if body:
+                result.append(
+                    span(body, "Unrecognized firmware identity record", "unknown")
+                )
+        else:
+            result.extend(
+                (
+                    span(body[:8], "Signature: TEKMARFW", "field"),
+                    span(body[8:10], f"Model: {info.model}", "field"),
+                    span(body[10:12], f"Hardware profile: {info.profile}", "field"),
+                    span(
+                        body[12:],
+                        f"Revision: {info.revision or 'unversioned'}",
+                        "field",
+                    ),
+                )
+            )
+        return result
     if message.method_id == BridgeMethod.NORMAL_ANNOUNCE and (
         parts := announcement_spans(message)
     ):
@@ -386,11 +417,7 @@ def trpc_spans(packet: Packet, message: TrpcPacket) -> list[Span]:
             elif label in {"Baseline fields", "Proposed fields"}:
                 result.append(span(part, f"{label}: {part.hex(' ')}", "unknown"))
             else:
-                value = (
-                    part.decode("ascii")
-                    if label == "Build"
-                    else int.from_bytes(part, "little")
-                )
+                value = int.from_bytes(part, "little")
                 result.append(span(part, f"{label}: {value}", "field"))
             offset += width
     if raw[offset:]:
