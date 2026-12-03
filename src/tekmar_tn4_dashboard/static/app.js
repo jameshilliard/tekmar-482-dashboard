@@ -1180,7 +1180,7 @@ function configurePortControls(indices) {
     }
     masks.append(row);
   }
-  for (const s of $$("select[name=port]")) choose(s, ports);
+  choose($("#raw").elements.port, ports);
   choose($("#read-error select[name=source]"), [...ports, [5, "Gateway"]]);
   $("#read-error").elements.source.onchange?.();
   if (catalog.commands.length) commandHelp();

@@ -1,4 +1,4 @@
-"""Exercise History and MCP pins on a private, synthetic, offline dashboard."""
+"""Exercise History and MCP pins with synthetic data and no gateway I/O."""
 
 import argparse
 import asyncio
@@ -13,12 +13,13 @@ from unittest.mock import patch
 
 import uvicorn
 from playwright.sync_api import Page, expect, sync_playwright
-from tekmar_tn4 import Packet
+from tekmar_tn4 import GatewayEndpoint, Packet
 
 from tekmar_tn4_dashboard.app import create_app
 from tekmar_tn4_dashboard.feed import Feed
 from tekmar_tn4_dashboard.frame_log import FrameLog
 from tekmar_tn4_dashboard.frame_renderer import FrameRenderer
+from tekmar_tn4_dashboard.gateway import Gateway
 
 
 async def seed(path: Path, *, bus: bool) -> str:
@@ -39,11 +40,19 @@ async def seed(path: Path, *, bus: bool) -> str:
 def check(page: Page, base: str, identity: str, screenshot_dir: Path | None) -> None:
     errors: list[str] = []
     page.on("pageerror", lambda err: errors.append(str(err)))
-    page.goto(base)
+    page.goto(base + "/#viewfinder/history")
     expect(page.get_by_role("heading", name="Viewfinder")).to_be_visible()
     expect(page.locator("#vf-rows tr")).to_have_count(32)
     layer = page.get_by_label("Archive layer")
     expect(layer).to_have_value("tn4")
+    bus = page.locator("#vf-filters select[name=port]")
+    expect(bus.locator("option")).to_have_count(5)
+    expect(bus).to_have_value("")
+    expect(page.locator("#raw select[name=port] option")).to_have_count(4)
+    bus.select_option("2")
+    expect(page.locator("#vf-status")).to_have_text("No matching historical records")
+    bus.select_option("")
+    expect(page.locator("#vf-rows tr")).to_have_count(32)
     layer.select_option("trpc")
     expect(page.locator("#vf-rows tr")).to_have_count(1)
     layer.select_option("")
@@ -118,10 +127,10 @@ def check(page: Page, base: str, identity: str, screenshot_dir: Path | None) -> 
 
 
 @contextmanager
-def serve(path: Path) -> Iterator[str]:
+def serve(path: Path, gateway: Gateway | None = None) -> Iterator[str]:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        app = create_app(None, frame_log=FrameLog(path, read_only=True))
+        app = create_app(gateway, frame_log=FrameLog(path, read_only=gateway is None))
         server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]})
         thread.start()
@@ -144,8 +153,11 @@ def main() -> None:
         stock = Path(temp) / "stock.sqlite3"
         identity = asyncio.run(seed(path, bus=True))
         asyncio.run(seed(stock, bus=False))
+        gateway = Gateway(GatewayEndpoint.tcp("192.0.2.1", 3001))
+        gateway.configure_ports(range(4))
         with (
-            serve(path) as base,
+            patch.object(gateway, "start"),
+            serve(path, gateway) as base,
             serve(stock) as stock_base,
             sync_playwright() as playwright,
         ):
