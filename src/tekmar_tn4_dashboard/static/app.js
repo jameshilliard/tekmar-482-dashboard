@@ -10,6 +10,7 @@ import {
 } from "./endpoints.js";
 import { ClientInspector } from "./client-trace.js";
 import { wireDiagram } from "./wire.js";
+import { DeviceBlocks } from "./device-blocks.js";
 import { Viewfinder } from "./viewfinder.js";
 const $ = (q, root = document) => root.querySelector(q);
 const $$ = (q, root = document) => [...root.querySelectorAll(q)];
@@ -503,61 +504,83 @@ function controlPaths(group) {
   );
   openDetail("tekmar " + group.model + " · Network paths", [table]);
 }
+const blockPanels = new Set();
+function blockSection(peer) {
+  const panel = new DeviceBlocks(peer, (source, report) =>
+    review({ name: "refresh-blocks", values: { peer: source } }, report));
+  blockPanels.add(panel);
+  return panel.root;
+}
+function updateBlockPanels() {
+  for (const p of blockPanels) {
+    if (!$("#detail").open || !p.root.isConnected) blockPanels.delete(p);
+    else p.update(state.peers.find((peer) => peer.key === p.key), state.status, state.block_refresh, connected);
+  }
+}
+function deviceSections(groups) {
+  const root = el("div", null, "device-sections"), nav = el("div", null, "device-switch");
+  root.append(nav);
+  const panels = [];
+  for (const [label, elements] of groups) {
+    if (!elements.length) continue;
+    const page = el("section");
+    const toggle = btn(label, () => {
+      for (const [b, p] of panels) {
+        b.setAttribute("aria-pressed", String(b === toggle));
+        p.hidden = p !== page;
+      }
+    });
+    toggle.setAttribute("aria-pressed", String(!panels.length));
+    page.hidden = Boolean(panels.length);
+    panels.push([toggle, page]);
+    nav.append(toggle);
+    page.append(...elements);
+    root.append(page);
+  }
+  return root;
+}
 async function deviceDetails(address) {
   try {
     const resp = await fetch("/api/devices/" + address);
     if (!resp.ok) throw Error("Device is no longer in the inventory");
     const d = await resp.json(),
       intro = el("div", null, "device-intro");
-    const native = (d.native_sources || []).filter((p) => p.model === d.model);
+    const native = d.native_sources || [];
+    const identity = el("div", null, "device-identity");
+    identity.append(el("strong", d.family ? tidy(d.family) : "Device"),
+      el("span", [busLabel(d.port), "tHA " + d.address,
+        d.software_version ?? (native.length === 1 ? native[0].software_version : null)]
+        .filter(Boolean).join(" · "), "mono"));
     intro.append(
       instrument(d),
-      facts({
-        address: d.address,
-        port: d.port,
-        family: d.family,
-        software_version:
-          d.software_version ??
-          (native.length === 1 ? native[0].software_version : null),
-        type_code: d.metadata.type_code,
-        device_version: d.metadata.version,
-        setback_events: d.setback_events,
-      }),
+      identity,
     );
     const config = d.settings || {};
-    const body = [
-      intro,
-      btn("Filter trace", () => {
+    const filter = btn("", () => {
         $("#detail").close();
         traceTabs.inventory(shown.devices, shown.peers);
         traceTabs.devices.set(d.key, false);
         traceTabs.select("trpc");
         setView("trace");
-      }),
-      el("h3", "Reported configuration"),
-      Object.keys(config).length
-        ? facts(config)
-        : el("p", "No configuration values reported yet.", "meta"),
-    ];
-    if (d.controls.length) body.push(settingForm(d));
-    else body.push(el("p", "No writable tRPC settings reported.", "meta"));
-    for (const [label, values] of [
-      ["Device metadata", d.metadata],
-      ["Reported capabilities", d.capabilities],
-      ["Raw setting values", d.raw_settings],
-    ]) {
-      if (values && Object.keys(values).length)
-        body.push(el("h3", label), facts(values));
-    }
-    for (const p of d.native_sources || []) {
-      const group = el("section");
-      group.append(
-        el("h3", "Native configuration · " + p.key),
-        trafficPanel(p),
-        facts(p),
-      );
-      body.push(group);
-    }
+      });
+    filter.className = "icon device-filter";
+    filter.title = filter.ariaLabel = "Filter device trace";
+    filter.append(icon("activity"));
+    intro.append(filter);
+    const body = [intro];
+    const gateway = [el("h3", "Gateway settings"),
+      Object.keys(config).length ? facts(config) : el("p", "No gateway settings reported.", "meta")];
+    if (d.controls.length) gateway.unshift(settingForm(d));
+    if (d.setback_events != null) gateway.push(facts({setback_events: d.setback_events}));
+    if (Object.keys(d.capabilities || {}).length) gateway.push(el("h3", "Capabilities"), facts(d.capabilities));
+    if (Object.keys(d.metadata || {}).length) gateway.push(el("h3", "Metadata"), facts(d.metadata));
+    if (Object.keys(d.raw_settings || {}).length) gateway.push(el("h3", "Raw gateway values"), facts(d.raw_settings));
+    // The peer list can contain an identified native route before tHA has its model.
+    body.push(deviceSections([
+      ["Blocks", native.map(blockSection)],
+      ["Gateway settings", gateway],
+      ["Traffic", native.map((p) => trafficPanel(p))],
+    ]));
     openDetail(
       (d.model ? "tekmar " + d.model : "Device") + " · " + d.address,
       body,
@@ -722,6 +745,7 @@ function openDetail(title, body) {
   $("#detail-title").textContent = title;
   $("#detail-body").replaceChildren(...body);
   if (!$("#detail").open) $("#detail").showModal();
+  updateBlockPanels();
 }
 function eventDetails(e) {
   const info = ["#" + e.seq, stamp(e.at), "Gateway " + tracePath(e)];
@@ -766,8 +790,11 @@ async function peerDetails(p) {
         }
       }),
     );
-    const full = el("section");
-    full.append(el("h3", "Decoded device data"), facts(record));
+    const full = p.node != null ? deviceSections([
+      ["Blocks", [blockSection(p)]],
+      ["Reported messages", [facts(record.values || {})]],
+      ["Traffic", [trafficPanel(p)]],
+    ]) : facts(record.values || {});
     openDetail(p.model ? "tekmar " + p.model : "Network source " + p.key, [
       facts({
         bus: p.port,
@@ -782,7 +809,6 @@ async function peerDetails(p) {
         frames: p.count,
       }),
       actions,
-      ...(p.node != null ? [trafficPanel(p)] : []),
       full,
     ]);
   } catch (e) {
@@ -949,11 +975,13 @@ function connect() {
       events,
       device_details: patch("device_details", m.devices),
     });
+    updateBlockPanels();
     if (!paused) render();
     else renderAlertInputs(state.status);
   };
   ws.onclose = () => {
     connected = false;
+    updateBlockPanels();
     state.status.alert_inputs?.fill(null);
     render();
     setTimeout(connect, retry);
@@ -1034,7 +1062,7 @@ function showResult(output) {
   );
 }
 $("#dismiss-output").onclick = () => ($("#output").hidden = true);
-function review(payload) {
+function review(payload, report = null) {
   if (catalog.locked && !key) {
     $("#auth").showModal();
     return;
@@ -1043,7 +1071,7 @@ function review(payload) {
     showResult("Another operation is in progress.");
     return;
   }
-  pending = { ...payload, confirmed: true };
+  pending = { payload: { ...payload, confirmed: true }, report };
   const settings = { ...payload.values };
   delete settings.owner;
   $("#review").replaceChildren(
@@ -1056,17 +1084,20 @@ function review(payload) {
   $("#confirm").showModal();
 }
 $("#execute").onclick = async () => {
-  const op = pending;
+  const request = pending;
   pending = null;
   $("#confirm").close();
-  if (!op || busy) return;
+  if (!request || busy) return;
+  const { payload: op, report } = request;
   busy = true;
-  showResult("Operation in progress…");
+  if (!report) showResult("Operation in progress…");
   try {
     const res = await post("/api/operations", op);
-    showResult(res.result);
+    if (report) report(res.result, null);
+    else showResult(res.result);
   } catch (err) {
-    showResult(err.message);
+    if (report) report(null, err.message);
+    else showResult(err.message);
   } finally {
     busy = false;
   }

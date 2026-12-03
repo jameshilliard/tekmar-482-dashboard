@@ -32,7 +32,7 @@ class Span(TypedDict):
 
 class Diagram(TypedDict):
     wire_hex: str
-    wire_format: NotRequired[Literal["tpck", "485", "raw"]]
+    wire_format: NotRequired[Literal["tpck", "485", "raw", "tN4"]]
     layout: list[Span]
     escapes: list[int]
 
@@ -119,7 +119,18 @@ def opaque(
 
 def tcp_record(packet: Packet, payload: Span) -> Diagram:
     """Offsets into decoded TCP hex pairs; no UART stuffing, checksum or delimiters."""
-    offset = 1
+    return byte_diagram(
+        bytes([packet.type]) + packet.data,
+        [
+            field(1, f"Type: {packet.type:#04x}", "type") | {"column": "framing"},
+            payload,
+        ],
+    )
+
+
+def byte_diagram(raw: bytes, spans: list[Span]) -> Diagram:
+    """Project ordinary unescaped bytes, without inventing a serial envelope."""
+    offset = 0
 
     def project(node: Span) -> Span:
         nonlocal offset
@@ -130,19 +141,7 @@ def tcp_record(packet: Packet, payload: Span) -> Diagram:
         leaf["end"] = offset
         return leaf
 
-    layout: list[Span] = [
-        {
-            "label": f"Type: {packet.type:#04x}",
-            "kind": "type",
-            "column": "framing",
-            "end": 1,
-        },
-        project(payload),
-    ]
-    if offset != 1 + len(packet.data):
-        raise ValueError("TCP payload field widths do not match the packet")
-    return {
-        "wire_hex": (bytes([packet.type]) + packet.data).hex(),
-        "layout": layout,
-        "escapes": [],
-    }
+    layout = [project(node) for node in spans]
+    if offset != len(raw):
+        raise ValueError("Annotated field widths do not match the record")
+    return {"wire_hex": raw.hex(), "layout": layout, "escapes": []}

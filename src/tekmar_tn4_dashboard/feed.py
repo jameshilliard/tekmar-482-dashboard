@@ -30,6 +30,13 @@ from .wire_layout import Values
 Row = dict[str, Any]
 HISTORY = 1200
 WINDOW = 60
+MAX_BLOCK_SAMPLES = 256
+type BlockKey = tuple[int, int | None]
+
+
+def block_label(key: BlockKey) -> str:
+    block, selector = key
+    return f"{block:#04x}" + (f" / {selector}" if selector is not None else "")
 
 
 def data(value: Any) -> Any:
@@ -56,6 +63,8 @@ class Feed:
         self.history = History()
         self.frame_log: FrameLog | None = None
         self.seq = 0
+        self.block_version = 0
+        self.block_refresh: Row | None = None
         self.changed = asyncio.Event()
         self.status: Row = {
             "connection": "connecting",
@@ -80,13 +89,19 @@ class Feed:
         self.bins = [deque(maxlen=WINDOW) for _ in ports]
 
     def reset_sources(self) -> None:
+        self.block_refresh = None
         self.inventory: dict[int, Row] = {}
         self.peers: dict[str, Row] = {}
+        self.block_frames: dict[str, dict[BlockKey, NativeFrame]] = {}
         self.native = NativeState(on_invalidate=self._discard_peer)
         self.counters.clear()
 
     def _discard_peer(self, path: NativePath) -> None:
-        self.peers.pop(native_key(path.port, path.subnet, path.node), None)
+        key = native_key(path.port, path.subnet, path.node)
+        self.peers.pop(key, None)
+        self.block_frames.pop(key, None)
+        if self.block_refresh and self.block_refresh["key"] == key:
+            self.block_refresh = None
 
     def publish(self, layer: str, direction: str, name: str, **detail: Any) -> Row:
         self.seq += 1
@@ -137,6 +152,11 @@ class Feed:
             if "node" not in peer or not gap.affects(peer["port"])
         }
         self.native.observe(gap)
+        self.block_frames = {
+            k: v for k, v in self.block_frames.items() if k in self.peers
+        }
+        if self.block_refresh and self.block_refresh["key"] not in self.peers:
+            self.block_refresh = None
         lost = gap.dropped
         fields: Row = {"dropped": str(lost)}
         if isinstance(gap, GatewayTraceGap):
@@ -177,13 +197,8 @@ class Feed:
             message=f"0x{frame.message_id:03X}",
         )
         peer["values"][f"0x{frame.message_id:03X}"] = decoded
-        if frame.message.name == "BlockReport" and len(frame.message.payload) >= 3:
-            block = int.from_bytes(frame.message.payload[:2], "little")
-            layout = BLOCK_SELECTORS.get(block)
-            selector = decoded.get(layout[0]) if layout is not None else None
-            peer.setdefault("blocks", {})[
-                f"{block:#04x}" + (f" / {selector}" if selector is not None else "")
-            ] = decoded
+        if frame.message.name == "BlockReport":
+            self.remember_block(key, frame, decoded)
         for changed in set((*changes, path)):
             row = self.peers.get(native_key(changed.port, changed.subnet, changed.node))
             if row is None:
@@ -224,6 +239,40 @@ class Feed:
                 schedule=data(self.native.schedule(changed)),
             )
         return key
+
+    def remember_block(self, key: str, frame: NativeFrame, decoded: Values) -> None:
+        """Keep one actual report per block/instance without synthesizing trace events."""
+        payload = frame.message.payload
+        peer = self.peers.get(key)
+        if peer is None or len(payload) < 3:
+            return
+        block = int.from_bytes(payload[:2], "little")
+        layout = BLOCK_SELECTORS.get(block)
+        selector = (
+            payload[3] & layout[1]
+            if layout and payload[2] & 1 and len(payload) > 3
+            else None
+        )
+        slot = (block, selector)
+        samples = self.block_frames.setdefault(key, {})
+        previous = samples.get(slot)
+        if previous:
+            # Trace and the addressed response can carry the same observation.
+            if (frame.timestamp_ms - previous.timestamp_ms) & 0x80000000:
+                return
+            if previous.body == frame.body:
+                samples[slot] = frame
+                return
+        fields = peer.setdefault("blocks", {})
+        if slot not in samples and len(samples) >= MAX_BLOCK_SAMPLES:
+            oldest = next(iter(samples))
+            del samples[oldest]
+            fields.pop(block_label(oldest), None)
+        samples[slot] = frame
+        fields[block_label(slot)] = decoded
+        self.block_version += 1
+        peer["block_version"] = self.block_version
+        self.wake()
 
     def stock_report(self, packet: TrpcPacket) -> str | None:
         addr = packet.get("address")
@@ -268,6 +317,7 @@ class Feed:
         return {
             "type": "snapshot" if reset else "delta",
             "seq": self.seq,
+            "block_refresh": self.block_refresh,
             "events": events,
             "skipped": max(0, events[0]["seq"] - 1 - since)
             if reset and events and since is not None
@@ -329,6 +379,7 @@ class Feed:
                         "message",
                         "temperature_f",
                         "calling",
+                        "block_version",
                     )
                 }
                 for p in self.peers.values()

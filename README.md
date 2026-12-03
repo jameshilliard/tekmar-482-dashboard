@@ -111,7 +111,15 @@ Extended Raw labels the gateway's own on-bus echo as TX. It is not a
 device reply and cannot create a peer or update its settings.
 Click an endpoint or use **End device** to filter by a source or explicit
 destination. A bus-wide broadcast is not attributed to individual devices.
-Open a device icon for its complete configuration and available controls.
+Open a device icon for its observed native blocks, gateway settings and controls.
+Select a block or indexed instance to inspect the decoded values, support mask
+and original tN4 bytes. Opening the block inspector is passive. On a custom
+gateway in Normal mode, **Refresh blocks** reads that route's identity, model
+candidates and previously observed blocks while tracing continues. The progress
+bar counts completed reads, not elapsed time. An empty mask is a reply; a
+missing reply leaves the last sample visible and marked as such.
+When serving the UI under a DNS alias, set `--operator-host NAME` (or
+`TEKMAR_OPERATOR_HOST`) to that exact hostname to allow same-origin actions.
 
 Diagnostics and device dialogs can read the gateway's own 64-bit traffic
 counters. These keep counting with no connected browser or host. Port totals

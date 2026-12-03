@@ -284,7 +284,7 @@ def check(page: Page, url: str, screenshots: Path | None) -> None:
         route = modal.locator("tbody tr[tabindex]").first
         expect(route).to_be_visible()
         route.press("Enter")
-        modal.get_by_role("heading", name="Decoded device data").wait_for()
+        modal.get_by_role("heading", name="Native blocks").wait_for()
         modal.get_by_role("button", name="Close details").click()
     assert not page.locator("#device-cards .parameters").count()
     page.locator('[data-device="gateway"] .instrument').click()
@@ -292,9 +292,9 @@ def check(page: Page, url: str, screenshots: Path | None) -> None:
     modal.get_by_role("button", name="Close details").click()
     assert not card.get_by_role("heading", name="Raw setting values").count()
     card.locator(".instrument").click()
-    modal.get_by_role("heading", name="Device metadata").wait_for()
-    assert modal.get_by_role("heading", name="Reported configuration").count()
-    table = modal.locator(".parameters").first
+    modal.get_by_role("button", name="Gateway settings", exact=True).click()
+    modal.get_by_role("heading", name="Metadata", exact=True).wait_for()
+    table = modal.locator(".parameters:visible").first
     aligned = table.locator("th[scope=row] + td").evaluate_all(
         "cells => new Set(cells.map(c=>Math.round(c.getBoundingClientRect().left))).size"
     )

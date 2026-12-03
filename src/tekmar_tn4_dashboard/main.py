@@ -70,6 +70,11 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8482)
     parser.add_argument(
+        "--operator-host",
+        default=os.environ.get("TEKMAR_OPERATOR_HOST"),
+        help="additional exact DNS name for the operator UI (also TEKMAR_OPERATOR_HOST)",
+    )
+    parser.add_argument(
         "--compat-port",
         type=int,
         metavar="PORT",
@@ -154,6 +159,7 @@ def main() -> None:
         create_app(
             gateway,
             operator_key(args.key_file) if args.key_file else None,
+            operator_host=args.operator_host,
             mcp_enabled=args.mcp,
             frame_log=frame_log,
             mcp_token=operator_key(args.mcp_key_file, "MCP")

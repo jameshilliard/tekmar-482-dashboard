@@ -401,11 +401,13 @@ class FeedTests(unittest.TestCase):
 
 
 class ServerTests(unittest.TestCase):
-    def make_client(self, token: str | None = None) -> tuple[TestClient, Gateway]:
+    def make_client(
+        self, token: str | None = None, operator_host: str | None = None
+    ) -> tuple[TestClient, Gateway]:
         gateway = Gateway(ENDPOINT)
         self.enterContext(patch.object(gateway, "start"))
         self.enterContext(patch.object(gateway, "stop", new_callable=AsyncMock))
-        app = create_app(gateway, token)
+        app = create_app(gateway, token, operator_host=operator_host)
         return self.enterContext(TestClient(app)), gateway
 
     def test_cache_policy_covers_assets_live_data_and_error_responses(self) -> None:
@@ -505,6 +507,39 @@ class ServerTests(unittest.TestCase):
             {"port_mask": 31, "gateway_drops": list(map(str, drops))},
         )
 
+    def test_block_inspection_is_passive_and_refresh_requires_confirmation(
+        self,
+    ) -> None:
+        client, gw = self.make_client()
+        path = NativePath(1, 0x23, 5)
+        sample = NativeFrame(
+            1,
+            1,
+            NativeMessage(
+                0x2E7, path.address, bytes.fromhex("62000f 01000000")
+            ).to_bytes(),
+        )
+        key = gw.feed.observe(sample, sample.decoded)
+        url = f"/api/peers/{key}/blocks"
+        with patch.object(
+            gw, "action", new_callable=AsyncMock, return_value={}
+        ) as action:
+            self.assertEqual(client.get(url).json()["blocks"][0]["block"], 0x62)
+            self.assertEqual(
+                client.get(url + "/98").json()["wire_hex"], sample.body.hex()
+            )
+            self.assertEqual(client.get(url + "/98?selector=1").status_code, 404)
+            op = {"name": "refresh-blocks", "values": {"peer": key}}
+            self.assertEqual(client.post("/api/operations", json=op).status_code, 422)
+            action.assert_not_awaited()
+            self.assertEqual(
+                client.post(
+                    "/api/operations", json={**op, "confirmed": True}
+                ).status_code,
+                200,
+            )
+            action.assert_awaited_once_with("refresh-blocks", {"peer": key}, False)
+
     def test_structured_tool_descriptors_include_subcommands_and_known_registers(
         self,
     ) -> None:
@@ -546,6 +581,21 @@ class ServerTests(unittest.TestCase):
                 client.post("/api/operations", json=op).json(), {"result": "ok"}
             )
             send.assert_awaited_once_with("panel", [], False)
+
+    def test_operator_alias_is_exact_and_still_checks_origin(self) -> None:
+        client, _ = self.make_client(operator_host="dashboard.example")
+        for host, origin, expected in (
+            ("dashboard.example", "http://dashboard.example", 200),
+            ("sub.dashboard.example", "http://sub.dashboard.example", 403),
+            ("dashboard.example", "http://other.example", 403),
+        ):
+            with self.subTest(host=host, origin=origin):
+                self.assertEqual(
+                    client.post(
+                        "/api/operator", headers={"Host": host, "Origin": origin}
+                    ).status_code,
+                    expected,
+                )
 
     def test_auth_is_opt_in_and_device_apply_is_separate(self) -> None:
         client, gw = self.make_client("test-key")

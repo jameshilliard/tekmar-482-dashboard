@@ -40,6 +40,7 @@ from tekmar_tn4.wire_trace import observe_bridge_packets
 
 from . import operations
 from .compat import Compatibility
+from .device_blocks import refresh_blocks
 from .devices import Inventory
 from .feed import Feed, Row, data
 from .firmware_watch import managed_gateway
@@ -498,6 +499,21 @@ class Gateway(FrameRenderer):
                 return {"mode": mode, "errors": errors}
             if self.feed.status["connection"] != "online":
                 raise RuntimeError("Gateway is not connected")
+            if name == "refresh-blocks":
+                if (
+                    apply
+                    or not self.client
+                    or self.vendor
+                    or "block_transfers" not in self.feed.status.get("features", ())
+                ):
+                    raise ValueError(
+                        "Block refresh requires a custom gateway in Normal mode"
+                    )
+                return await refresh_blocks(
+                    self.feed,
+                    BridgeManagement(self.client),
+                    str(values.get("peer", "")),
+                )
             if name == "inventory-read" and self.client:
                 if self.inventory.read_lock.locked():
                     raise RuntimeError("An inventory read is already running")

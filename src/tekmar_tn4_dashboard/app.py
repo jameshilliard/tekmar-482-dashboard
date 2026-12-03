@@ -40,6 +40,7 @@ from tekmar_tn4 import (
 from tekmar_tn4.trpc import method_spec
 
 from .compat import Compatibility
+from .device_blocks import describe_report, report_index
 from .feed import Feed
 from .frame_log import FrameLog
 from .frame_pins import FramePins
@@ -88,6 +89,7 @@ def create_app(
     gateway: Gateway | None,
     token: str | None = None,
     *,
+    operator_host: str | None = None,
     mcp_enabled: bool = True,
     mcp_token: str | None = None,
     frame_log: FrameLog | None = None,
@@ -95,6 +97,8 @@ def create_app(
     if frame_log is not None and frame_log.read_only != (gateway is None):
         raise ValueError("A dashboard without a gateway opens its frame log read-only")
     local_names = {socket.gethostname(), socket.getfqdn(), "localhost"}
+    if operator_host:
+        local_names.add(operator_host.lower())
     feed = gateway.feed if gateway is not None else Feed()
     feed.frame_log = frame_log
     if gateway is None:
@@ -215,6 +219,24 @@ def create_app(
                 )
             ],
         }
+
+    @app.get("/api/peers/{key}/blocks")
+    async def blocks(key: str) -> dict[str, Any]:
+        if key not in feed.peers or "node" not in feed.peers[key]:
+            raise HTTPException(404, "Native device is no longer on this connection")
+        return {
+            "blocks": report_index(feed, key),
+            "version": feed.peers[key].get("block_version"),
+        }
+
+    @app.get("/api/peers/{key}/blocks/{block}")
+    async def report(
+        key: str, block: int, selector: int | None = None
+    ) -> dict[str, Any]:
+        frame = feed.block_frames.get(key, {}).get((block, selector))
+        if frame is None:
+            raise HTTPException(404, "No matching block report on this connection")
+        return describe_report(frame)
 
     @app.get("/api/catalog")
     async def commands() -> dict[str, Any]:
@@ -338,6 +360,7 @@ def create_app(
                 "trpc",
                 "raw-send",
                 "inventory-read",
+                "refresh-blocks",
                 "device-setting",
             }:
                 result = await live().action(op.name, op.values, op.apply)
