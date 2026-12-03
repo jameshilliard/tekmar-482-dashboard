@@ -26,6 +26,27 @@ def annotated_native(message_id: int, payload: bytes) -> tuple[NativeFrame, Span
 
 
 class AnnotationTests(unittest.TestCase):
+    def test_extended_status_fields_map_to_their_wire_bytes(self) -> None:
+        for msg, raw, widths, quality in (
+            (0x179, "02 03", [1, 1], "good"),
+            (0x303, "01 02 03", [1, 1, 1], "good"),
+            (0x303, "01 02 ff", [1, 1, 1], "partial"),
+            (0x305, "01 03", [1, 1], "good"),
+            (0x305, "81 03", [1, 1], "partial"),
+            (0x390, "05 00 030000", [1, 1, 3], "partial"),
+            (0x393, "01 28 05", [1, 1, 1], "good"),
+            (0x394, "01 02", [1, 1], "good"),
+            (0x394, "01 ff", [1, 1], "partial"),
+            (0x322, "23 00000800 20000000", [1, 4, 4], "good"),
+            (0x2D7, "4400 05 01000000 01 00", [2, 1, 4, 1, 1], "good"),
+        ):
+            with self.subTest(msg=msg, raw=raw):
+                frame, payload = annotated_native(msg, bytes.fromhex(raw))
+                self.assertEqual([p["size"] for p in payload["children"]], widths)
+                self.assertEqual(
+                    native_quality(frame, frame.decoded, payload)[0], quality
+                )
+
     def test_rh_report_projected_values_and_unresolved_bytes(self) -> None:
         frame, payload = annotated_native(
             0x323, bytes.fromhex("02 a5 32 4605 30 ca2f 00 64 35")
@@ -303,7 +324,7 @@ class AnnotationTests(unittest.TestCase):
                 self.assertEqual(
                     payload["children"][0]["bits"][0]["coverage"], "unknown"
                 )
-        for ident, raw in ((0x22F, bytes(12)), (0x39F, bytes(6))):
+        for ident, raw in ((0x22F, bytes(13)), (0x39F, bytes(6))):
             with self.subTest(ident=ident):
                 frame, payload = annotated_native(ident, raw)
                 self.assertEqual(frame.decoded["extension_hex"], "00")

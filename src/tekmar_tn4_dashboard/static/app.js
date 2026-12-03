@@ -97,7 +97,7 @@ const rows = (body, data, empty, width, cells, click) => {
 function setPage(which) {
   page = which;
   $("#traffic-totals").replaceChildren(
-    ...(which === "diagnostics"
+    ...(which === "diagnostics" && catalog.live !== false
       ? [trafficPanel(null, (key) => traceTabs.devices.name(key))]
       : []),
   );
@@ -325,6 +325,7 @@ function render() {
         traceTabs.active === "tn4" ? [portFilter, filterPeer] : null,
         $("#search").value,
         traceTabs.devices.select.value,
+        traceTabs.quality.value,
       ]),
     );
   }
@@ -850,9 +851,13 @@ function renderDiagnostics() {
     ["Connection", st.connection],
     ["Firmware", st.firmware],
     ["Revision", st.revision],
-    ["Transport", st.transport + " · " + st.baudrate + " baud"],
+    ["Transport", st.transport ? st.transport + " · " + st.baudrate + " baud" : null],
     ["Mode", st.mode],
     ["Native capture", st.trace ? "Active" : "Off"],
+    ["Frame log", st.frame_log?.read_only ? "Read-only archive" : st.frame_log?.enabled
+      ? (st.frame_log.write_error || number(st.frame_log.written_this_run) + " written · " +
+        number(st.frame_log.dropped_this_run) + " dropped")
+      : "Off"],
     ["Error reporting", st.errors ? "Enabled" : "Off"],
     ["Capabilities", (st.features || []).map(tidy).join(", ")],
   ]) {
@@ -1169,6 +1174,11 @@ async function init() {
   try {
     const res = await fetch("/api/catalog");
     catalog = await res.json();
+    if (catalog.live === false) {
+      for (const el of $$("#operator, [data-page=operations], #monitor-config")) el.hidden = true;
+      setPage("diagnostics");
+      return;
+    }
     if (!catalog.locked) {
       $("#operator").replaceChildren(
         icon("unlock-keyhole"),

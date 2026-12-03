@@ -1,0 +1,225 @@
+import asyncio
+import sqlite3
+import unittest
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from tekmar_tn4 import Packet
+from tekmar_tn4.normal_trace import TracePacket
+from tekmar_tn4.packet import TYPE_NORMAL_TRACE, TYPE_TN4
+
+from tekmar_tn4_dashboard.feed import Feed
+from tekmar_tn4_dashboard.frame_log import FrameLog, FrameRange
+from tekmar_tn4_dashboard.frame_renderer import FrameRenderer, ReplayDecoder
+from tekmar_tn4_dashboard.main import main
+
+
+class FrameLogCliTests(unittest.TestCase):
+    def test_frame_log_option_is_shared_by_live_and_disconnected_dashboards(
+        self,
+    ) -> None:
+        for link in ([], ["--tcp", "192.0.2.1:3001"], ["--serial", "/dev/ttyUSB0"]):
+            with (
+                self.subTest(link=link),
+                patch(
+                    "sys.argv",
+                    ["tekmar-tn4-dashboard", "--frame-log", "example.sqlite3", *link],
+                ),
+                patch("tekmar_tn4_dashboard.main.create_app") as app,
+                patch("tekmar_tn4_dashboard.main.uvicorn.run"),
+            ):
+                main()
+                self.assertEqual(app.call_args.args[0] is not None, bool(link))
+                self.assertEqual(app.call_args.kwargs["frame_log"].read_only, not link)
+
+    def test_no_arguments_does_not_invent_a_live_endpoint(self) -> None:
+        with (
+            patch("sys.argv", ["tekmar-tn4-dashboard"]),
+            patch("tekmar_tn4_dashboard.main.create_app") as app,
+            patch("tekmar_tn4_dashboard.main.uvicorn.run"),
+        ):
+            main()
+        self.assertIsNone(app.call_args.args[0])
+        self.assertIsNone(app.call_args.kwargs["frame_log"])
+
+
+class FrameLogTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.path = Path(self.enterContext(TemporaryDirectory())) / "frames.sqlite3"
+
+    async def test_restart_retention_stable_watermark_and_read_only(self) -> None:
+        async def record(n: int) -> FrameLog:
+            feed = Feed(capacity=1)
+            async with FrameLog(self.path, 4) as archive:
+                feed.frame_log = archive
+                renderer = FrameRenderer(feed)
+                feed.state("Not a frame", connection="online")
+                for _ in range(n):
+                    renderer._wire(Packet(6, bytes.fromhex("02 07010000 8000")), False)
+            return archive
+
+        first = await record(3)
+        first_page = first.page(FrameRange(), 2)
+        self.assertEqual(first_page["next_after_id"], 2)
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        reopened = await record(2)
+        page = reopened.page(
+            FrameRange(after_id=2, through_id=first_page["through_id"]), 10
+        )
+        self.assertEqual([r["id"] for r in page["records"]], [3])
+        async with FrameLog(self.path, read_only=True) as reader:
+            all_rows = reader.page(FrameRange(), 10)
+            self.assertTrue(all_rows["retention_truncated"])
+            self.assertEqual([r["id"] for r in all_rows["records"]], [2, 3, 4, 5])
+            self.assertEqual([r["seq"] for r in all_rows["records"]], [3, 4, 2, 3])
+            self.assertNotEqual(first.run_id, reopened.run_id)
+            with self.assertRaises(ValueError):
+                reader.page(FrameRange(through_id=6), 1)
+
+    async def test_burst_overflow_is_a_durable_gap_not_a_blocking_write(self) -> None:
+        with patch("tekmar_tn4_dashboard.frame_log._QUEUE", 1):
+            async with FrameLog(self.path) as archive:
+                feed = Feed()
+                feed.frame_log = archive
+                renderer = FrameRenderer(feed)
+                with self.assertLogs("tekmar_tn4_dashboard.frame_log", "WARNING"):
+                    for _ in range(3):
+                        renderer._wire(Packet(6, b""), False)
+                self.assertEqual(feed.seq, 3)
+        rows = archive.page(FrameRange(), 5)["records"]
+        self.assertEqual(archive.dropped, 2)
+        self.assertEqual(rows[-1]["fields"]["dropped"], 2)
+        self.assertEqual(rows[-1]["name"], "Frame log gap")
+
+    async def test_full_vacuum_persists_and_reclaims_space_when_pruned(self) -> None:
+        async def record(count: int, keep: int) -> None:
+            feed = Feed()
+            async with FrameLog(self.path, keep) as log:
+                feed.frame_log = log
+                renderer = FrameRenderer(feed)
+                for _ in range(count):
+                    renderer._wire(Packet(0x20, bytes(240)), False)
+
+        await record(150, 200)
+        before = self.path.stat().st_size
+        await record(1, 1)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA auto_vacuum").fetchone(), (1,))
+            self.assertEqual(db.execute("PRAGMA freelist_count").fetchone(), (0,))
+            self.assertEqual(db.execute("SELECT id FROM frames").fetchall(), [(151,)])
+        self.assertLess(self.path.stat().st_size, before)
+
+    async def test_only_writer_converts_owned_legacy_log_preserving_ids(self) -> None:
+        async with FrameLog(self.path) as log:
+            feed = Feed()
+            feed.frame_log = log
+            FrameRenderer(feed)._wire(Packet(6, b""), False)
+        original = log.page(FrameRange(), 4)
+        for mode in ("INCREMENTAL", "NONE"):
+            with self.subTest(mode=mode):
+                with closing(sqlite3.connect(self.path)) as db:
+                    db.execute(f"PRAGMA auto_vacuum={mode}")
+                    db.execute("VACUUM")
+                with self.assertRaisesRegex(ValueError, "auto_vacuum=FULL"):
+                    async with FrameLog(self.path, read_only=True):
+                        self.fail("read-only replay must not convert a database")
+                async with FrameLog(self.path):
+                    pass
+                async with FrameLog(self.path, read_only=True) as reader:
+                    self.assertEqual(reader.page(FrameRange(), 4), original)
+
+    async def test_unrelated_database_and_missing_replay_file(self) -> None:
+        with self.assertRaises(sqlite3.OperationalError):
+            async with FrameLog(self.path, read_only=True):
+                self.fail("missing read-only log accepted")
+        self.assertFalse(self.path.exists())
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("PRAGMA auto_vacuum=NONE")
+            db.execute("CREATE TABLE unrelated(value)")
+        with self.assertRaisesRegex(ValueError, "frame log"):
+            async with FrameLog(self.path):
+                self.fail("unrelated database accepted")
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA auto_vacuum").fetchone(), (0,))
+            self.assertEqual(
+                db.execute("SELECT name FROM sqlite_master").fetchall(),
+                [("unrelated",)],
+            )
+
+    async def test_write_failure_does_not_stop_capture_and_is_recorded_after_recovery(
+        self,
+    ) -> None:
+        feed = Feed()
+        async with FrameLog(self.path) as archive:
+            feed.frame_log = archive
+            renderer = FrameRenderer(feed)
+            failed = asyncio.Event()
+            with (
+                patch(
+                    "tekmar_tn4_dashboard.frame_log._LOGGER.exception",
+                    side_effect=lambda _: failed.set(),
+                ),
+                patch.object(
+                    archive,
+                    "_insert",
+                    side_effect=sqlite3.OperationalError("disk full"),
+                ),
+            ):
+                renderer._wire(Packet(6, b""), False)
+                async with asyncio.timeout(3):
+                    await failed.wait()
+                self.assertEqual(archive.status()["write_error"], "OperationalError")
+            renderer._wire(Packet(6, b""), False)
+        rows = archive.page(FrameRange(), 10)["records"]
+        self.assertEqual(feed.seq, 2)
+        self.assertEqual([r["direction"] for r in rows], ["host_rx", "gap"])
+        self.assertEqual(rows[1]["fields"]["dropped"], 1)
+        self.assertIsNone(archive.status()["write_error"])
+
+    async def test_capture_and_replay_use_same_decoder_for_each_dialect(self) -> None:
+        feed = Feed()
+        live = FrameRenderer(feed, observe_devices=False)
+        body = bytes.fromhex(
+            "7d7041c2 8020"
+        )  # Valid NetworkError, not an invalid link frame.
+        async with FrameLog(self.path) as archive:
+            feed.frame_log = archive
+            live.normal_packet(
+                TracePacket(
+                    42, False, Packet(TYPE_NORMAL_TRACE, bytes(6) + body + b"\x01")
+                )
+            )
+            live.normal_packet(
+                TracePacket(
+                    43, True, Packet(TYPE_TN4, bytes.fromhex("00 02 00000000") + body)
+                )
+            )
+            live._wire(Packet(TYPE_TN4, bytes(6) + body), False, literal_header=True)
+            live._wire(
+                Packet(TYPE_TN4, bytes.fromhex("04 01 00000000 02 0800 aa")),
+                False,
+                literal_header=True,
+            )
+            live._wire(Packet(6, bytes.fromhex("02 07010000 8000")), False)
+        stored = archive.page(FrameRange(), 10)["records"]
+        matched = archive.page(FrameRange(layer="host", port=1), 10)["records"]
+        self.assertEqual([r["id"] for r in matched], [2])
+        self.assertEqual(
+            [r["wire_format"] for r in stored], ["tpck", "485", "raw", "raw", "tpck"]
+        )
+        replay = ReplayDecoder()
+        for row in stored:
+            with self.subTest(row=row["id"]):
+                result = await asyncio.to_thread(replay.replay, row)
+                for k in (
+                    "wire_hex",
+                    "name",
+                    "quality",
+                    "reason",
+                    "fields",
+                    "direction",
+                ):
+                    self.assertEqual(result.get(k), row.get(k), k)
+        self.assertEqual(stored[3]["quality"], "error")

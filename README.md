@@ -124,6 +124,9 @@ Known payload flags show their meaning alongside the bit position and binary
 value, including thermostat demand, supported slots and active schedule.
 Scroll into history to hold your place while capture continues, or select
 **Jump to live** to follow again.
+Use **Decode status** on the gateway or client trace to isolate decoded,
+unmapped/partially decoded, invalid, or informational records. It combines
+with the other display filters and never changes what is captured.
 Host wire bytes are reconstructed from accepted TPCK frames; they are
 not a byte-for-byte recording of malformed UART traffic.
 
@@ -143,6 +146,9 @@ settings, or update firmware.
 | `trace_frame` | Retrieve one record's decoded fields, endpoints and hex. Request the wire diagram separately for recent frames. |
 | `list_devices` / `device_state` | Inspect observed sources, cached readings, identities and reported configuration. |
 | `gateway_errors` | Read cached 64-bit firmware error totals, distinct from observed event counts. |
+| `archive_search` | Find durable frame IDs by capture time, port, layer, native message or original verdict. |
+| `archive_frame` | Inspect one archived frame's raw bytes and compare the original fields to a fresh decode. |
+| `archive_coverage` | Replay a fixed range with the installed parser. Returns verdict counts, transitions and example frame IDs. |
 
 Start with `network_status`. Use `bus_timeline` to locate a spike. To zoom into
 an older interval, narrow `minutes` and set `end_at`. Pass the bucket's
@@ -164,6 +170,51 @@ access. Use any hostname or IP address that reaches the dashboard, including
 a VPN alias. MCP does not resolve or allowlist hostnames. When a client
 sends an Origin, it must match the requested scheme, host and port. Keep
 this service on a trusted network or configure a diagnostics key.
+
+## Record and replay
+
+Add `--frame-log FILE` to the dashboard command to keep a private SQLite
+archive. It records both directions of the gateway trace, including invalid
+tN4 captures, regardless of browser connections, display filters or pauses.
+Per-client TCP traffic has a separate in-memory history. Recording is off
+unless configured; it does not recover traffic from before it was enabled.
+
+```bash
+tekmar-tn4-dashboard --serial /dev/ttyUSB0 --frame-log captures/frames.sqlite3
+```
+
+The newest 250,000 records are kept by default; use `--frame-log-records N`
+to change retention. The archive uses [SQLite full auto-vacuum](https://www.sqlite.org/pragma.html#pragma_auto_vacuum)
+so pruning releases whole unused pages. An existing tekmarshark log without
+auto-vacuum is rebuilt once when opened for recording; allow temporary disk
+space for that rebuild. Read-only replay never converts a file.
+Writes are batched off the gateway event loop. Check `network_status.frame_log`
+for queue depth, write failures and drops this run. Gateway, host and recorder
+gaps remain distinguishable. A sudden process or power loss can lose the
+uncommitted batch. Captures contain device traffic: keep them private.
+
+For a repeatable parser test:
+
+1. Call `archive_search`; save the `archive_id`, `oldest_id` and `through_id`.
+2. Call `archive_coverage` with `after_id = oldest_id - 1` and that fixed
+   `through_id`. Follow `next_after_id` with the same filters; add the page
+   counts. Inspect examples with `archive_frame`. Run an unfiltered pass as
+   well as a partial-only pass to catch regressions in previously decoded frames.
+3. Run the same range after a parser change. A different archive ID or a
+   truncated range is not the same corpus. To freeze the data before retention
+   removes it, use SQLite's online backup, not a copy of an open database.
+
+```bash
+sqlite3 captures/frames.sqlite3 ".backup 'captures/corpus.sqlite3'"
+tekmar-tn4-dashboard --frame-log captures/corpus.sqlite3 --port 8483
+```
+
+The same web dashboard and `/mcp` are available with or without a live gateway.
+Omit both `--serial` and `--tcp` to open the existing log read-only. No serial
+port, gateway connection or device controls are enabled. With an endpoint,
+MCP can replay committed frames while capture continues. Both paths use the
+same packet renderer. A valid device fault stays decoded; a physical CRC failure
+stays invalid. A parser exception is counted separately as `decoder_error`.
 
 ## Controls and privacy
 

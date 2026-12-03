@@ -308,7 +308,7 @@ class FeedTests(unittest.TestCase):
                 "57c00002 ca35",
                 "partial",
             ),  # 486 SnowSensorReq: name, not a payload layout.
-            ("70300002 00ff", "partial"),  # 486 ModeSyncReport.
+            ("70300002 00ff", "error"),  # ModeSyncReport needs three bytes.
             ("76f00601 00", "error"),
         ]:
             frame = NativeFrame(1, 20, bytes.fromhex(body))

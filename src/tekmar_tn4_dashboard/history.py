@@ -43,6 +43,8 @@ _SUMMARY_KEYS = (
     "gateway_ms",
     "origin",
     "bit_count",
+    "host_monotonic_ns",
+    "wire_format",
 )
 _WIRE_KEYS = ("hex", "wire_hex")
 _COMPACT_KEYS = (*_SUMMARY_KEYS, *_WIRE_KEYS)
@@ -266,7 +268,7 @@ class History:
         while self._trace and self._trace[0][0] < cutoff:
             self._trace.popleft()
 
-    def record(self, event: Row) -> None:
+    def record(self, event: Row) -> Row:
         now = time.monotonic()
         self._expire(now)
         self.latest_seq = event["seq"]
@@ -278,6 +280,7 @@ class History:
         if sample is None or sample[0] != minute:
             sample = self._minutes[slot] = (minute, _Minute())
         sample[1].add(row)
+        return row
 
     def coverage(self) -> Row:
         self._expire(time.monotonic())

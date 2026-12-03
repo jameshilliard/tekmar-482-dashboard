@@ -1,11 +1,17 @@
+import asyncio
+import threading
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
-from tekmar_tn4 import CaptureGap, GatewayEndpoint, GatewayTraceGap
+from tekmar_tn4 import CaptureGap, GatewayEndpoint, GatewayTraceGap, Packet
 
 from tekmar_tn4_dashboard.app import create_app
 from tekmar_tn4_dashboard.feed import Feed, Row
+from tekmar_tn4_dashboard.frame_log import FrameLog
+from tekmar_tn4_dashboard.frame_renderer import FrameRenderer
 from tekmar_tn4_dashboard.gateway import Gateway
 from tekmar_tn4_dashboard.history import History, TraceQuery
 
@@ -151,6 +157,9 @@ class McpHttpTests(unittest.TestCase):
                 "list_devices",
                 "device_state",
                 "gateway_errors",
+                "archive_search",
+                "archive_frame",
+                "archive_coverage",
             },
         )
         self.assertTrue(all(t["annotations"]["readOnlyHint"] for t in tools))
@@ -211,6 +220,88 @@ class McpHttpTests(unittest.TestCase):
             },
         )
         self.assertTrue(error["result"]["isError"])
+
+    def test_offline_archive_replays_current_parser_against_saved_verdict(self) -> None:
+        path = Path(self.enterContext(TemporaryDirectory())) / "capture.sqlite3"
+
+        async def seed() -> None:
+            async with FrameLog(path) as archive:
+                feed = Feed()
+                feed.frame_log = archive
+                renderer = FrameRenderer(feed)
+                # Simulate recording before the current tRPC decoder understood this method.
+                with patch(
+                    "tekmar_tn4_dashboard.trace_view.trpc_quality",
+                    return_value=("partial", "Not mapped yet", None),
+                ):
+                    renderer._wire(Packet(6, bytes.fromhex("02 07010000 8000")), False)
+                feed.gap(CaptureGap(4))
+
+        asyncio.run(seed())
+        app = create_app(None, frame_log=FrameLog(path, read_only=True))
+        with TestClient(app) as client:
+            self.assertEqual(client.get("/").status_code, 200)
+            self.assertFalse(client.get("/api/catalog").json()["live"])
+            self.assertEqual(client.post("/api/operator").status_code, 409)
+            with client.websocket_connect("/ws") as stream:
+                self.assertTrue(
+                    stream.receive_json()["status"]["frame_log"]["read_only"]
+                )
+            status = self.tool(client, "network_status")
+            self.assertTrue(status["frame_log"]["read_only"])
+            self.assertEqual(status["gateway"]["connection"], "archive_only")
+            page = self.tool(client, "archive_search", captured_quality="partial")
+            self.assertEqual([r["id"] for r in page["records"]], [1])
+            self.assertNotIn("wire_hex", page["records"][0])
+            first = self.tool(client, "archive_coverage", limit=1)
+            self.assertEqual(first["transitions"], {"partial -> good": 1})
+            end = self.tool(
+                client,
+                "archive_coverage",
+                after_id=first["next_after_id"],
+                through_id=first["through_id"],
+            )
+            self.assertEqual(end["current"], {"not_a_frame": 1})
+            self.assertEqual(
+                self.tool(
+                    client, "archive_coverage", limit=1, through_id=first["through_id"]
+                ),
+                first,
+            )
+            frame = self.tool(client, "archive_frame", frame_id=1, include_layout=True)
+            self.assertEqual(frame["captured"]["quality"], "partial")
+            self.assertEqual(frame["current"]["quality"], "good")
+            self.assertIn("layout", frame["current"])
+            self.assertFalse(self.tool(client, "archive_frame", frame_id=99)["found"])
+
+    def test_live_dashboard_can_query_newly_committed_frames_over_mcp(self) -> None:
+        path = Path(self.enterContext(TemporaryDirectory())) / "live.sqlite3"
+        archive = FrameLog(path)
+        gateway = Gateway(GatewayEndpoint.tcp("192.0.2.1", 3001))
+        self.enterContext(patch.object(gateway, "start"))
+        committed = threading.Event()
+        write = archive._insert
+
+        def notify(*args: object) -> None:
+            write(*args)
+            committed.set()
+
+        with (
+            patch.object(archive, "_insert", side_effect=notify),
+            TestClient(create_app(gateway, frame_log=archive)) as client,
+        ):
+            self.assertTrue(client.get("/api/catalog").json()["live"])
+            client.portal.call(
+                gateway._wire, Packet(6, bytes.fromhex("02 07010000 8000")), False
+            )
+            self.assertTrue(committed.wait(3))
+            self.assertEqual(
+                self.tool(client, "archive_coverage")["current"], {"good": 1}
+            )
+            self.assertEqual(
+                self.tool(client, "archive_frame", frame_id=1)["captured"]["name"],
+                "NetworkError",
+            )
 
     def test_device_pages_and_precise_error_counts_are_cached(self) -> None:
         client, gateway = self.server()

@@ -16,6 +16,7 @@ from starlette.datastructures import Headers
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from .archive_tools import archive_tools
 from .feed import Feed, Row
 from .history import TIMELINE_MINUTES, TraceLayer, TraceQuery
 
@@ -75,7 +76,9 @@ def diagnostics_server(feed: Feed) -> MCPServer:
             "Times marked at are Unix seconds; gateway_ms is wrapping firmware uptime. "
             "Reported traffic describes captured evidence, not everything on the bus. "
             "Check retention, capture gaps, and connection state before concluding "
-            "that a port or device was silent. Tools never send frames or change settings."
+            "that a port or device was silent. For historical parser testing use "
+            "archive_search, archive_frame and archive_coverage with a fixed through_id. "
+            "Tools never send frames or change settings."
         ),
     )
 
@@ -108,6 +111,9 @@ def diagnostics_server(feed: Feed) -> MCPServer:
             "observed_sources": len(feed.peers),
             "trace_coverage": feed.history.coverage(),
             "timeline_minutes": TIMELINE_MINUTES,
+            "frame_log": feed.frame_log.status()
+            if feed.frame_log
+            else {"enabled": False},
         }
 
     @mcp.tool(annotations=_READ_ONLY)
@@ -294,6 +300,7 @@ def diagnostics_server(feed: Feed) -> MCPServer:
             "counters": page,
         }
 
+    archive_tools(mcp, feed, _READ_ONLY)
     return mcp
 
 

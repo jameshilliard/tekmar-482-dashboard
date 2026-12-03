@@ -32,6 +32,7 @@ class Span(TypedDict):
 
 class Diagram(TypedDict):
     wire_hex: str
+    wire_format: NotRequired[Literal["tpck", "485", "raw"]]
     layout: list[Span]
     escapes: list[int]
 
@@ -62,7 +63,14 @@ def group(
     return node
 
 
-def diagram(packet: Packet, payload: Span, *, literal_header: bool = False) -> Diagram:
+def diagram(
+    packet: Packet,
+    payload: Span,
+    *,
+    literal_header: bool = False,
+    stock_485: bool = False,
+) -> Diagram:
+    literal_header = literal_header or stock_485
     wire = serialize(packet, literal_header=literal_header)
     escapes: list[int] = []
     pos = 1  # SOF is a delimiter, not a stuffed data byte.
@@ -94,7 +102,12 @@ def diagram(packet: Packet, payload: Span, *, literal_header: bool = False) -> D
         raise ValueError("annotated payload width differs from the TPCK length")
     for i in (0, 1, 2, 4, 5):
         items[i]["column"] = "framing"
-    return {"wire_hex": wire.hex(), "layout": items, "escapes": escapes}
+    return {
+        "wire_hex": wire.hex(),
+        "layout": items,
+        "escapes": escapes,
+        "wire_format": "485" if stock_485 else "raw" if literal_header else "tpck",
+    }
 
 
 def opaque(

@@ -5,7 +5,11 @@ from dataclasses import dataclass
 from tekmar_tn4 import NativeFrame, NativeMessage, StageCommand, fahrenheit_to_celsius
 from tekmar_tn4._native_payloads import block_fields, control_words
 from tekmar_tn4._native_payloads.codec import SETBACK
-from tekmar_tn4._native_payloads.layouts import FIXED_BLOCKS, SETPOINT_FIELDS
+from tekmar_tn4._native_payloads.layouts import (
+    BLOCK_SELECTORS,
+    FIXED_BLOCKS,
+    SETPOINT_FIELDS,
+)
 
 from .wire_layout import Bit, Span, Values, group, span
 
@@ -59,6 +63,12 @@ WWSD = flags(
 )
 STAGE_OUTPUT = flags("Stage output", ("Output level", 7), ("Stage", 1))
 
+_NAMED_VALUES = {
+    "SnowSeqType": {"hydronic", "electric"},
+    "ModeSyncReport": {"previous_mode", "current_mode"},
+    "FCMemberStatus": {"override_status", "master_state"},
+    "FCMasterStatus": {"state"},
+}
 _STATES = {
     "Enabled": ("Disabled", "Enabled"),
     "Demand": ("Idle", "Active"),
@@ -150,12 +160,12 @@ SIMPLE: dict[str, tuple[Field, ...]] = {
         ),
         "status_excuse1",
         "status_excuse2",
+        "variable_percent",
     ),
     "BlockRequest": (
         ("block_id", 2),
         "target_subnet",
         ("target_nodes_mask", 4),
-        ("arguments", 4),
     ),
     "FanDuctStatus": (
         flags(
@@ -223,6 +233,28 @@ SIMPLE: dict[str, tuple[Field, ...]] = {
         flags("Address", ("Previous node", 5), ("Locked", 1), ("Unmapped", 2)),
     ),
     "RHQuery": ("target_subnet", ("node_selector", 4)),
+    "SnowSeqType": ("hydronic", "electric"),
+    "ModeSyncReport": ("group_id", "previous_mode", "current_mode"),
+    "ModeSyncEnable": (flags("Enable", ("Enabled", 1), ("Reserved", 7)), "group_id"),
+    "FCMemberRequest": (
+        "target_subnet",
+        Annotation("Selection (raw)", 1, ("selection_raw",), unresolved=True),
+        ("target_nodes_mask", 3),
+    ),
+    "FCMemberStatus": (
+        "subnet",
+        flags(
+            "Member status",
+            ("User disable", 1),
+            ("Control disable", 1),
+            ("Remote disable", 1),
+            ("Override", 2, "override_status"),
+            ("Master state", 2),
+            ("Reserved", 1),
+        ),
+        "actuator_delay_raw",
+    ),
+    "FCMasterStatus": ("subnet", "state"),
     "CalibrationMode": ("mode",),
     "NetworkTestTime": (("additional_time", 2),),
     "NetworkTestMode": ("test_mode", ("expected_duration", 2)),
@@ -341,6 +373,19 @@ def payload_layout(message: NativeMessage, fields: Values) -> list[Field]:
     msg, raw = message.name, message.payload
     if msg == "RHReport":
         return humidity_layout(raw, fields)
+    if msg == "RHQuery" and "direct_node_selector" in fields:
+        return [*SIMPLE[msg], ("direct_node_selector", 4)]
+    if msg == "BlockRequest":
+        request = list(SIMPLE[msg])
+        if "arguments" in fields:
+            request.append(("arguments", 4))
+        elif (
+            selector := BLOCK_SELECTORS.get(int.from_bytes(raw[:2], "little"))
+        ) and selector[0] in fields:
+            request.append(selector[0])
+        if "request_reserved_raw" in fields:
+            request.append(flags("Reserved", ("Reserved", 8, "request_reserved_raw")))
+        return request
     if message.message_id in StageCommand:
         return ["target_subnet", STAGE_OUTPUT, ("target_nodes_mask", 3)]
     if msg in ("BlockReport", "BlockUpdate"):
@@ -495,6 +540,7 @@ def native_spans(
     frame: NativeFrame | NativeMessage, fields: Values
 ) -> tuple[Span, Span]:
     message = frame.message if isinstance(frame, NativeFrame) else frame
+    named_values = _NAMED_VALUES.get(message.name or "", set())
     raw = frame.body if isinstance(frame, NativeFrame) else message.to_bytes()
     used: set[str] = set()
     header = [
@@ -552,6 +598,8 @@ def native_spans(
                     if named in fields:
                         used.add(named)
                         meaning = str(fields[named])
+                    elif key in named_values:
+                        bit["coverage"] = "unknown"
                 if meaning is not None:
                     if meaning in {"unknown", "ambiguous", "unsupported"}:
                         bit["coverage"] = "unknown"
@@ -596,6 +644,10 @@ def native_spans(
                 used.add(name + "_name")
             out = span(chunk, label, "field")
             if name == "code" and fields.get("description") == "Unknown Error":
+                out["coverage"] = "unknown"
+            if name in named_values and name + "_name" not in fields:
+                out["coverage"] = "unknown"
+            if name == "variable_percent" and chunk[0] > 100:
                 out["coverage"] = "unknown"
             if len(chunk) != width:
                 out["coverage"] = "invalid"

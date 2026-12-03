@@ -11,7 +11,7 @@ from pathlib import Path
 from playwright.sync_api import Page, WebSocketRoute, expect, sync_playwright
 
 
-def check_boards(page: Page, url: str) -> None:
+def check_boards(page: Page, url: str, screenshots: Path | None) -> None:
     sockets: list[WebSocketRoute] = []
     failures: list[str] = []
     page.on("pageerror", lambda err: failures.append(str(err)))
@@ -57,6 +57,52 @@ def check_boards(page: Page, url: str) -> None:
             "checks => checks.map(c => Number(c.value))"
         ) == [*ports, 5]
         page.locator('[data-page="monitor"]').click()
+    events = [
+        {
+            "seq": i,
+            "at": 1,
+            "layer": "tn4",
+            "port": 1,
+            "direction": "rx",
+            "name": "Sample",
+            "quality": quality,
+        }
+        for i, quality in enumerate(("good", "partial", "error"), 2)
+    ]
+    sockets[0].send(
+        json.dumps(
+            {
+                "type": "delta",
+                "events": events,
+                "seq": 4,
+                "ports": [],
+                "status": {"connection": "online"},
+                "peers": [],
+                "devices": [],
+                "counters": [],
+                "device_details": {},
+            }
+        )
+    )
+    rows = page.locator("#trace-tn4 tbody tr[data-seq]")
+    expect(rows).to_have_count(3)
+    for quality in ("partial", "error", "good"):
+        page.locator("#quality-filter").select_option(quality)
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_have_class("trace-row " + quality)
+    with page.expect_download() as selected:
+        page.locator("#export").click()
+    assert [
+        json.loads(line)["quality"]
+        for line in selected.value.path().read_text().splitlines()
+    ] == ["good"]
+    if screenshots:
+        page.locator("#quality-filter").scroll_into_view_if_needed()
+        page.screenshot(
+            path=screenshots / f"trace-filter-{page.viewport_size['width']}.png"
+        )
+    page.locator("#quality-filter").select_option("")
+    expect(rows).to_have_count(3)
     assert not failures, failures
 
 
@@ -313,7 +359,7 @@ def main() -> None:
         for width, height in ((1440, 900), (390, 844)):
             page = browser.new_page(viewport={"width": width, "height": height})
             if args.boards_only:
-                check_boards(page, args.url)
+                check_boards(page, args.url, args.screenshots)
                 print(f"{width}x{height}: 482/485 port choices and diagnostics passed")
             else:
                 check(page, args.url, args.screenshots)

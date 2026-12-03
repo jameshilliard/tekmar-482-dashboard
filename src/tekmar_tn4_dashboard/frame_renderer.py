@@ -1,0 +1,478 @@
+"""Render accepted gateway packets without owning a transport."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from tekmar_tn4 import (
+    GatewayTraceGap,
+    NativeFrame,
+    Packet,
+    ProtocolError,
+    RxFlag,
+    Stock485Record,
+    TraceRx,
+    TraceTx,
+    TrpcPacket,
+    TrpcService,
+)
+from tekmar_tn4.normal_trace import TracePacket
+from tekmar_tn4.packet import TYPE_NORMAL_TRACE, TYPE_TN4, TYPE_TRPC
+from tekmar_tn4.raw import InvalidCapture, PortError, TxResult, decode_raw_packet
+from tekmar_tn4.tpck import TpckParser
+
+from .devices import Inventory
+from .endpoints import native_endpoints, trpc_endpoints
+from .feed import Feed, Row, data
+from .native_layout import native_spans
+from .trace_view import native_quality, trpc_view
+from .wire_layout import Span, diagram, field, group, opaque
+
+
+class FrameRenderer:
+    def __init__(
+        self, feed: Feed, *, vendor: bool = False, observe_devices: bool = True
+    ) -> None:
+        self.feed = feed
+        self.vendor = vendor
+        self.observe_devices = observe_devices
+        self.inventory = Inventory(feed)
+        self.field_ports = range(5)
+
+    def _native(
+        self,
+        packet: Packet,
+        frame: NativeFrame,
+        direction: str,
+        *,
+        observed: bool,
+        prefix: list[Span],
+        trailer: list[Span] | None = None,
+        **meta: Any,
+    ) -> None:
+        decoded = frame.decoded
+        key = (
+            self.feed.observe(frame, decoded)
+            if self.observe_devices and observed and frame.usable_for_state
+            else None
+        )
+        if key and frame.message.name in {
+            "AirGroupMemberStatus",
+            "AirGroupMasterStatus",
+            "SetpointStatus",
+        }:
+            self.inventory.observed_device(key)
+        header, payload = native_spans(frame, decoded)
+        quality, why = native_quality(frame, decoded, payload)
+        if frame.rx_flags is not None:
+            extended = packet.type == TYPE_TN4
+            if extended and frame.rx_flags & RxFlag.LOCAL_ECHO:
+                direction = "tx"
+                prefix[0] = field(1, "TX echo", "service")
+                meta.update(
+                    local_echo=True, notice="Gateway observed its own transmission"
+                )
+            meta.update(
+                ack=bool(frame.rx_flags & RxFlag.ACK),
+                early_start=bool(frame.rx_flags & RxFlag.EARLY_START),
+            )
+            flags = field(1, "RX flags", "envelope")
+            flags["bits"] = [
+                {"hi": 7, "lo": 3 if extended else 2, "label": "Reserved"},
+                {"hi": 1, "lo": 1, "label": "Early start"},
+                {"hi": 0, "lo": 0, "label": "ACK"},
+            ]
+            if extended:
+                flags["bits"].insert(1, {"hi": 2, "lo": 2, "label": "Local TX echo"})
+            trailer = [flags]
+        parts = [group("Record", prefix, column="record"), header, payload]
+        if trailer:
+            parts.append(group("Metadata", trailer, column="record"))
+        if meta.get("outcome") not in (None, "ack"):
+            meta["notice"] = "Gateway transmit: " + str(meta["outcome"]).replace(
+                "_", " "
+            )
+        elif meta.get("early_start"):
+            meta["notice"] = "Frame started before the minimum interframe gap"
+        elif (
+            frame.message.name == "NetworkError"
+            and not meta.get("local_echo")
+            and frame.message.payload
+            and frame.message.payload[0]
+        ):
+            meta["notice"] = (
+                f"Device fault {frame.message.payload[0]:#04x}: {decoded.get('description', 'unidentified')}"
+            )
+        kind = "Normal trace" if packet.type == TYPE_NORMAL_TRACE else "Raw"
+        self.feed.publish(
+            "host" if direction == "host_tx" else "tn4",
+            direction,
+            frame.message.name or f"0x{frame.message_id:03X}",
+            message_id=frame.message_id,
+            port=frame.port,
+            subnet=frame.subnet,
+            node=frame.node,
+            peer=key,
+            hex=frame.body.hex(),
+            fields=decoded,
+            endpoints=native_endpoints(frame, decoded, received=direction == "rx"),
+            quality=quality,
+            reason=why,
+            **diagram(
+                packet,
+                group("Payload · " + kind, parts),
+                literal_header=packet.type == TYPE_TN4,
+            ),
+            **meta,
+        )
+
+    @staticmethod
+    def _prefix(kind: str, port: int, ms: int | None = None) -> list[Span]:
+        prefix = [field(1, kind, "service"), field(1, f"Bus {port}", "envelope")]
+        if ms is not None:
+            prefix.append(field(4, f"Gateway: {ms} ms", "envelope"))
+        return prefix
+
+    def _invalid(self, packet: Packet, record: InvalidCapture, **meta: Any) -> None:
+        why = str(data(record.reason)).replace("_", " ")
+        prefix = [
+            *self._prefix("Invalid RX", record.port, record.timestamp_ms),
+            field(1, f"Failure: {why}", "envelope"),
+            field(2, f"Bit count: {record.bit_count}", "envelope"),
+        ]
+        parts = [group("Record", prefix, column="record")]
+        if record.bits:
+            captured = field(
+                len(record.bits), "Captured tN4 bits (MSB first)", "unknown"
+            )
+            captured["column"] = "payload"
+            captured["coverage"] = "invalid"
+            parts.append(captured)
+        self.feed.publish(
+            "tn4",
+            "rx_invalid",
+            "Invalid tN4 frame",
+            port=record.port,
+            gateway_ms=record.timestamp_ms,
+            bit_count=record.bit_count,
+            hex=record.bits.hex(),
+            quality="error",
+            reason=f"Invalid tN4 frame: {why}",
+            **diagram(
+                packet,
+                group("Payload · Invalid capture", parts),
+                literal_header=packet.type == TYPE_TN4,
+            ),
+            **meta,
+        )
+
+    def _trpc(
+        self,
+        packet: Packet,
+        sample: TrpcPacket,
+        tx: bool,
+        *,
+        literal_header: bool = False,
+    ) -> None:
+        name, payload, quality, why, notice = trpc_view(
+            packet,
+            sample,
+            local_alerts=self.feed.status.get("alert_inputs") is not None,
+        )
+        peer = None
+        if (
+            self.vendor
+            and not tx
+            and sample.service
+            in (
+                TrpcService.REPORT,
+                TrpcService.RESPONSE_REQUEST,
+                TrpcService.RESPONSE_UPDATE,
+            )
+        ):
+            peer = self.feed.stock_report(sample)
+        self.feed.publish(
+            "trpc",
+            "host_tx" if tx else "host_rx",
+            name,
+            service=sample.service_name,
+            hex=packet.data.hex(),
+            fields=dict(sample.body),
+            endpoints=trpc_endpoints(sample),
+            peer=peer,
+            quality=quality,
+            reason=why,
+            notice=notice,
+            **diagram(packet, payload, literal_header=literal_header),
+        )
+
+    def _wire(
+        self,
+        packet: Packet,
+        tx: bool,
+        *,
+        literal_header: bool = False,
+        captures: bool = True,
+    ) -> None:
+        direction = "host_tx" if tx else "host_rx"
+        try:
+            if packet.type == TYPE_TRPC:
+                self._trpc(
+                    packet,
+                    TrpcPacket.from_packet(packet),
+                    tx,
+                    literal_header=literal_header,
+                )
+                return
+            if literal_header and packet.type == TYPE_TN4 and len(packet.data) >= 2:
+                raw, port = packet.data, packet.data[1]
+                if tx and raw[0] == 0:
+                    if raw[2:6] != bytes(4):
+                        raise ValueError("Raw Send must include a zero timestamp")
+                    self._native(
+                        packet,
+                        NativeFrame(port, 0, raw[6:]),
+                        direction,
+                        observed=False,
+                        prefix=[
+                            *self._prefix("Send", port),
+                            field(4, "TX timestamp: 0", "envelope"),
+                        ],
+                    )
+                    return
+                if not tx and raw[0] in (0, 4, 5) and not captures:
+                    return  # Delivered once by the stream, which also accounts for gaps.
+                if not tx:
+                    record = decode_raw_packet(packet)
+                    if isinstance(record, NativeFrame):
+                        self._native(
+                            packet,
+                            record,
+                            "rx",
+                            observed=True,
+                            prefix=self._prefix("RX", port, record.timestamp_ms),
+                            gateway_ms=record.timestamp_ms,
+                        )
+                    elif isinstance(record, InvalidCapture):
+                        self._invalid(packet, record)
+                    elif isinstance(record, GatewayTraceGap):
+                        self._capture_gap(packet, record)
+                    else:
+                        self._raw_result(packet, record)
+                    return
+        except (ProtocolError, ValueError) as err:
+            self.feed.publish(
+                "tpck",
+                direction,
+                "Malformed packet",
+                hex=packet.data.hex(),
+                protocol="trpc" if packet.type == TYPE_TRPC else "gateway",
+                quality="error",
+                reason=str(err),
+                **opaque(packet, literal_header=literal_header),
+            )
+            return
+        self.feed.publish(
+            "tpck",
+            direction,
+            f"Type {packet.type:#04x}",
+            hex=packet.data.hex(),
+            quality="partial",
+            reason="Unrecognized TPCK packet type or service",
+            **opaque(packet, literal_header=literal_header),
+        )
+
+    def _capture_gap(
+        self, packet: Packet, sample: GatewayTraceGap, stamp: int | None = None
+    ) -> None:
+        mask = field(1, "Affected ports", "envelope")
+        mask["bits"] = [{"hi": 7, "lo": len(self.field_ports), "label": "Reserved"}]
+        for p in reversed(self.field_ports):
+            mask["bits"].append(
+                {
+                    "hi": p,
+                    "lo": p,
+                    "label": f"Port {p}",
+                    "meaning": "Affected" if p in sample.ports else "Unaffected",
+                }
+            )
+        self.feed.gap(
+            sample,
+            protocol="tn4",
+            hex=packet.data.hex(),
+            host_monotonic_ns=stamp,
+            **diagram(
+                packet,
+                group(
+                    "Raw capture" if packet.type == TYPE_TN4 else "Normal trace",
+                    [
+                        field(1, "Gap", "envelope"),
+                        mask,
+                        field(8, f"Dropped records: {sample.dropped}", "envelope"),
+                    ],
+                ),
+                literal_header=packet.type == TYPE_TN4,
+            ),
+        )
+
+    def _raw_result(self, packet: Packet, record: TxResult | PortError) -> None:
+        name = "Port error" if isinstance(record, PortError) else "TX result"
+        parts = self._prefix(name, record.port)
+        if isinstance(record, TxResult):
+            parts.append(field(1, f"Outcome: {record.status.name}", "field"))
+        why = record.reason
+        if why is not None:
+            reason = field(1, f"Reason: {data(why)}")
+            if type(why) is int:
+                reason["coverage"] = "unknown"
+            parts.append(reason)
+        self.feed.publish(
+            "host",
+            "host_rx",
+            name,
+            port=record.port,
+            hex=packet.data.hex(),
+            fields=data(record),
+            quality="partial" if type(why) is int else "good",
+            reason="Unknown reason code" if type(why) is int else "Valid link result",
+            notice=str(data(why)).replace("_", " ") if why is not None else None,
+            **diagram(packet, group("Payload · Raw", parts), literal_header=True),
+        )
+
+    def normal_packet(self, event: TracePacket) -> None:
+        packet = event.packet
+        stamp = event.host_monotonic_ns
+        if packet.type == TYPE_TRPC:
+            self._wire(packet, event.outbound)
+            return
+        sample = event.decoded
+        if isinstance(sample, Stock485Record):
+            message = sample.message
+            fields = message.decoded
+            header, payload = native_spans(message, fields)
+            quality, reason = native_quality(message, fields, payload)
+            prefix = group(
+                "485 UART record",
+                [
+                    field(1, "Native record", "service"),
+                    field(1, f"Bus mask: {sample.bus_mask:#04x}", "envelope"),
+                    field(
+                        4,
+                        f"Timestamp: {sample.timestamp_ds} ticks (100 ms)",
+                        "envelope",
+                    ),
+                ],
+                column="record",
+            )
+            # This can reflect the host's own TX. Only Normal trace owns link counters and peers.
+            self.feed.publish(
+                "host",
+                "host_tx" if event.outbound else "host_rx",
+                message.name or f"0x{message.message_id:03X}",
+                message_id=message.message_id,
+                bus_mask=sample.bus_mask,
+                ports=sample.ports,
+                timestamp_ds=sample.timestamp_ds,
+                fields=fields,
+                hex=packet.data.hex(),
+                quality=quality,
+                reason=reason,
+                host_monotonic_ns=stamp,
+                **diagram(
+                    packet,
+                    group("Payload · 485 UART", [prefix, header, payload]),
+                    stock_485=True,
+                ),
+            )
+        elif packet.type == TYPE_TN4 and packet.data == b"\x01" and not event.outbound:
+            self.feed.publish(
+                "host",
+                "host_rx",
+                "485 native submission rejected",
+                hex="01",
+                quality="info",
+                notice="Stock 485 rejected a host submission",
+                **diagram(
+                    packet,
+                    field(1, "Submission rejected", "service"),
+                    stock_485=True,
+                ),
+            )
+        elif isinstance(sample, TraceRx):
+            frame = sample.frame
+            self._native(
+                packet,
+                frame,
+                "rx",
+                observed=True,
+                prefix=self._prefix("RX", frame.port, frame.timestamp_ms),
+                gateway_ms=frame.timestamp_ms,
+                host_monotonic_ns=stamp,
+            )
+        elif isinstance(sample, TraceTx):
+            frame = sample.frame
+            origin = data(sample.origin)
+            outcome = data(sample.failure) if sample.failure is not None else "ack"
+            self._native(
+                packet,
+                frame,
+                "tx",
+                observed=False,
+                prefix=self._prefix("TX attempt", frame.port, frame.timestamp_ms),
+                trailer=[
+                    field(1, f"Origin: {origin}", "envelope"),
+                    field(1, f"Outcome: {outcome}", "envelope"),
+                ],
+                origin=origin,
+                outcome=outcome,
+                gateway_ms=frame.timestamp_ms,
+                host_monotonic_ns=stamp,
+            )
+        elif isinstance(sample, InvalidCapture):
+            self._invalid(packet, sample, host_monotonic_ns=stamp)
+        elif isinstance(sample, GatewayTraceGap):
+            self._capture_gap(packet, sample, stamp)
+        elif packet.type == TYPE_NORMAL_TRACE:
+            known = not packet.data or packet.data[0] in (0, 1, 4, 5)
+            self.feed.publish(
+                "tpck",
+                "host_rx",
+                "Normal trace record",
+                hex=packet.data.hex(),
+                protocol="tn4",
+                quality="error" if known else "partial",
+                reason="Invalid trace record length, port or native body"
+                if known
+                else "Unknown trace record kind",
+                host_monotonic_ns=stamp,
+                **opaque(packet),
+            )
+        else:
+            self._wire(packet, event.outbound)
+
+
+class ReplayDecoder(FrameRenderer):
+    """Use a private feed with no archive, inventory discovery or transport."""
+
+    def __init__(self) -> None:
+        super().__init__(Feed(capacity=1), observe_devices=False)
+
+    def replay(self, row: Row) -> Row:
+        """Decode one archived record in isolation. No gateway or device I/O."""
+        dialect = row["wire_format"]
+        packets = TpckParser(
+            strict_checksum=True, literal_header=dialect != "tpck"
+        ).feed_many(bytes.fromhex(row["wire_hex"]))
+        if len(packets) != 1:
+            raise ValueError("Expected one complete archived TPCK record")
+        packet = packets[0]
+        outbound = row["direction"] == "host_tx"
+        self.field_ports = range(row["field_port_count"])
+        self.feed.status["alert_inputs"] = [] if row["local_alerts"] else None
+        if dialect == "raw":
+            self._wire(packet, outbound, literal_header=True)
+        else:
+            self.normal_packet(
+                TracePacket(row.get("host_monotonic_ns", 0), outbound, packet)
+            )
+        return self.feed.events[-1]

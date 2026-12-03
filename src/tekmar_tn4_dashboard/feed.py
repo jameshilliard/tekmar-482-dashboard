@@ -23,6 +23,7 @@ from tekmar_tn4._native_payloads.layouts import BLOCK_SELECTORS
 from tekmar_tn4.units import degh_to_fahrenheit
 
 from .endpoints import native_key
+from .frame_log import FrameLog
 from .history import History
 from .wire_layout import Values
 
@@ -53,6 +54,7 @@ class Feed:
     def __init__(self, capacity: int = HISTORY) -> None:
         self.events: deque[Row] = deque(maxlen=capacity)
         self.history = History()
+        self.frame_log: FrameLog | None = None
         self.seq = 0
         self.changed = asyncio.Event()
         self.status: Row = {
@@ -98,7 +100,13 @@ class Feed:
             **detail,
         }
         self.events.append(event)
-        self.history.record(event)
+        record = self.history.record(event)
+        if self.frame_log is not None:
+            self.frame_log.offer(
+                record,
+                len(self.ports),
+                local_alerts=self.status.get("alert_inputs") is not None,
+            )
         port = detail.get("port")
         if layer == "tn4" and isinstance(port, int) and 0 <= port < len(self.ports):
             entry = self.ports[port]
@@ -264,7 +272,12 @@ class Feed:
             "skipped": max(0, events[0]["seq"] - 1 - since)
             if reset and events and since is not None
             else 0,
-            "status": self.status,
+            "status": {
+                **self.status,
+                "frame_log": self.frame_log.status()
+                if self.frame_log
+                else {"enabled": False},
+            },
             "ports": ports,
             "device_details": {
                 r["key"]: {
