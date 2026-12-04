@@ -225,7 +225,9 @@ The recorder batches writes on one `aiosqlite` connection. Archive queries use
 separate read-only connections, so replay never shares a write transaction.
 Check `network_status.frame_log`
 for queue depth, write failures and drops this run. Gateway, host and recorder
-gaps remain distinguishable. A sudden process or power loss can lose the
+gaps remain distinguishable. A recorder gap appears in capture order at the
+first lost frame, with its capture time, run-local `first_seq`, and count.
+A sudden process or power loss can lose the
 uncommitted batch. Captures contain device traffic: keep them private.
 
 ### Viewfinder

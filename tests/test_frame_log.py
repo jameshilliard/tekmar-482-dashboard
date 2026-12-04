@@ -79,18 +79,24 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
                 await reader.page(FrameRange(through_id=6), 1)
 
     async def test_burst_overflow_is_a_durable_gap_not_a_blocking_write(self) -> None:
-        with patch("tekmar_tn4_dashboard.frame_log._QUEUE", 1):
+        with (
+            patch("tekmar_tn4_dashboard.frame_log._QUEUE", 4),
+            patch("tekmar_tn4_dashboard.frame_log._BATCH", 2),
+        ):
             async with FrameLog(self.path) as archive:
                 feed = Feed()
                 feed.frame_log = archive
                 renderer = FrameRenderer(feed)
                 with self.assertLogs("tekmar_tn4_dashboard.frame_log", "WARNING"):
-                    for _ in range(3):
+                    for _ in range(6):
                         renderer._wire(Packet(6, b""), False)
-                self.assertEqual(feed.seq, 3)
+                self.assertEqual(feed.seq, 6)
+                first_drop_at = feed.events[-2]["at"]
         rows = (await archive.page(FrameRange(), 5))["records"]
         self.assertEqual(archive.dropped, 2)
-        self.assertEqual(rows[-1]["fields"]["dropped"], 2)
+        self.assertEqual([r["seq"] for r in rows[:-1]], [1, 2, 3, 4])
+        self.assertEqual(rows[-1]["fields"], {"dropped": 2, "first_seq": 5})
+        self.assertEqual(rows[-1]["at"], first_drop_at)
         self.assertEqual(rows[-1]["name"], "Frame log gap")
 
     async def test_reader_sees_committed_frames_while_writer_waits_for_lock(
@@ -123,6 +129,45 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(log.written, 1)
         self.assertEqual((await log.page(FrameRange(), 4))["latest_id"], 2)
 
+    async def test_recovery_separates_consecutive_overflow_intervals(self) -> None:
+        with patch("tekmar_tn4_dashboard.frame_log._QUEUE", 4):
+            log = FrameLog(self.path)
+        entered, resume = asyncio.Event(), asyncio.Event()
+        insert = log._insert
+
+        async def hold_first(db: aiosqlite.Connection, rows: list[Row]) -> None:
+            entered.set()
+            await resume.wait()
+            await insert(db, rows)
+
+        feed = Feed()
+        feed.frame_log = log
+        renderer = FrameRenderer(feed)
+        with (
+            patch("tekmar_tn4_dashboard.frame_log._BATCH", 2),
+            patch.object(log, "_insert", side_effect=hold_first),
+            self.assertLogs("tekmar_tn4_dashboard.frame_log", "WARNING"),
+        ):
+            async with log:
+                try:
+                    for _ in range(6):
+                        renderer._wire(Packet(6, b""), False)
+                    async with asyncio.timeout(3):
+                        await entered.wait()
+                    for _ in range(3):
+                        renderer._wire(Packet(6, b""), False)
+                finally:
+                    resume.set()
+        rows = (await log.page(FrameRange(), 10))["records"]
+        self.assertEqual(
+            [r.get("seq", r.get("fields", {}).get("first_seq")) for r in rows],
+            [1, 2, 3, 4, 5, 7, 8],
+        )
+        self.assertEqual(
+            [r["fields"]["dropped"] for r in rows if r["direction"] == "gap"], [2, 2]
+        )
+        self.assertEqual((log.written, log.dropped), (5, 4))
+
     async def test_failed_prune_rolls_back_insert_before_retry(self) -> None:
         feed = Feed()
         renderer = FrameRenderer(feed)
@@ -151,9 +196,7 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
             renderer._wire(Packet(6, b""), False)
         self.assertEqual((log.written, log.dropped, log.error), (1, 1, None))
         retained = (await log.page(FrameRange(), 4))["records"]
-        self.assertEqual(
-            [(r["id"], r["name"]) for r in retained], [(3, "Frame log gap")]
-        )
+        self.assertEqual([(r["id"], r["seq"]) for r in retained], [(3, 3)])
 
     async def test_full_vacuum_persists_and_reclaims_space_when_pruned(self) -> None:
         async def record(count: int, keep: int) -> None:
@@ -236,8 +279,8 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
             renderer._wire(Packet(6, b""), False)
         rows = (await archive.page(FrameRange(), 10))["records"]
         self.assertEqual(feed.seq, 2)
-        self.assertEqual([r["direction"] for r in rows], ["host_rx", "gap"])
-        self.assertEqual(rows[1]["fields"]["dropped"], 1)
+        self.assertEqual([r["direction"] for r in rows], ["gap", "host_rx"])
+        self.assertEqual(rows[0]["fields"], {"dropped": 1, "first_seq": 1})
         self.assertIsNone(archive.status()["write_error"])
 
     async def test_capture_and_replay_use_same_decoder_for_each_dialect(self) -> None:

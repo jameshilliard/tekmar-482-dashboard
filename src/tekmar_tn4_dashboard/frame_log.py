@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -46,6 +45,33 @@ class FrameRange:
     end_at: float | None = None
 
 
+@dataclass(slots=True)
+class _Loss:
+    at: float
+    first_seq: int
+    count: int = 1
+
+    def record(self, run_id: str) -> Row:
+        return {
+            "at": self.at,
+            "layer": "system",
+            "direction": "gap",
+            "quality": "info",
+            "name": "Frame log gap",
+            "run_id": run_id,
+            "fields": {"dropped": self.count, "first_seq": self.first_seq},
+        }
+
+    @classmethod
+    def from_batch(cls, batch: list[Row | _Loss]) -> _Loss:
+        first = batch[0]
+        return cls(
+            first.at if isinstance(first, _Loss) else first["at"],
+            first.first_seq if isinstance(first, _Loss) else first["seq"],
+            sum(item.count if isinstance(item, _Loss) else 1 for item in batch),
+        )
+
+
 class FrameLog:
     def __init__(
         self, path: Path, max_records: int = DEFAULT_RECORDS, *, read_only: bool = False
@@ -57,9 +83,11 @@ class FrameLog:
         self.max_records = max_records
         self.run_id = uuid4().hex
         self.archive_id = ""
-        self.queue: asyncio.Queue[Row | None] = asyncio.Queue(_QUEUE)
+        # Reserve one position for the first drop even when all data slots are full.
+        self.queue: asyncio.Queue[Row | _Loss | None] = asyncio.Queue(_QUEUE + 1)
+        self._tail_loss: _Loss | None = None
         self.task: asyncio.Task[None] | None = None
-        self.dropped = self.written = self._pending_loss = 0
+        self.dropped = self.written = 0
         self.error: str | None = None
 
     def _reader(self) -> aiosqlite.Connection:
@@ -152,23 +180,27 @@ class FrameLog:
     def offer(self, row: Row, ports: int, *, local_alerts: bool) -> None:
         if self.task is None or ("wire_hex" not in row and row["direction"] != "gap"):
             return
-        try:
-            self.queue.put_nowait(
-                {
-                    **row,
-                    "quality": row.get(
-                        "quality", "info" if row["direction"] == "gap" else "partial"
-                    ),
-                    "run_id": self.run_id,
-                    "field_port_count": ports,
-                    "local_alerts": local_alerts,
-                }
-            )
-        except asyncio.QueueFull:
-            if not self._pending_loss:
+        if self.queue.qsize() >= self.queue.maxsize - 1:
+            if self._tail_loss is None:
                 _LOGGER.warning("Frame log queue full; recording a capture gap")
-            self._pending_loss += 1
+                self._tail_loss = _Loss(row["at"], row["seq"])
+                self.queue.put_nowait(self._tail_loss)
+            else:
+                self._tail_loss.count += 1
             self.dropped += 1
+            return
+        self._tail_loss = None
+        self.queue.put_nowait(
+            {
+                **row,
+                "quality": row.get(
+                    "quality", "info" if row["direction"] == "gap" else "partial"
+                ),
+                "run_id": self.run_id,
+                "field_port_count": ports,
+                "local_alerts": local_alerts,
+            }
+        )
 
     async def _insert(self, db: aiosqlite.Connection, batch: list[Row]) -> None:
         async with transaction(db):
@@ -195,43 +227,39 @@ class FrameLog:
     async def _write(self, db: aiosqlite.Connection) -> None:
         try:
             stop = False
+            failed: _Loss | None = None
             while not stop:
                 item = await self.queue.get()
-                batch: list[Row] = []
+                batch: list[Row | _Loss] = [failed] if failed else []
                 if item is not None and self.queue.empty():
                     await asyncio.sleep(_COMMIT_INTERVAL)
                 while item is not None:
                     batch.append(item)
-                    if self.queue.empty() or len(batch) == _BATCH:
+                    if item is self._tail_loss:
+                        self._tail_loss = None
+                    if self.queue.empty() or len(batch) >= _BATCH:
                         break
                     item = self.queue.get_nowait()
                 stop = item is None
-                lost = self._pending_loss
-                count = len(batch)
-                if lost:
-                    batch.append(
-                        {
-                            "at": time.time(),
-                            "layer": "system",
-                            "direction": "gap",
-                            "quality": "info",
-                            "name": "Frame log gap",
-                            "run_id": self.run_id,
-                            "fields": {"dropped": lost},
-                        }
-                    )
                 if not batch:
                     continue
+                count = sum(not isinstance(it, _Loss) for it in batch)
                 try:
-                    await self._insert(db, batch)
+                    await self._insert(
+                        db,
+                        [
+                            it.record(self.run_id) if isinstance(it, _Loss) else it
+                            for it in batch
+                        ],
+                    )
                 except (aiosqlite.Error, OSError) as exc:
                     if self.error is None:
                         _LOGGER.exception("Could not write frame log")
                     self.error = type(exc).__name__
-                    self._pending_loss += count
+                    failed = _Loss.from_batch(batch)
                     self.dropped += count
                 else:
-                    self._pending_loss -= lost
+                    failed = None
                     self.written += count
                     self.error = None
         finally:
