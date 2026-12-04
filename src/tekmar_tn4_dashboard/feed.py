@@ -22,7 +22,7 @@ from tekmar_tn4.units import degh_to_fahrenheit
 from .endpoints import tn4_key
 from .frame_log import FrameLog
 from .history import History
-from .peers import Peer, Tn4Peer, TrpcPeer
+from .peers import BlockSample, Peer, Tn4Peer, TrpcPeer
 
 Row = dict[str, Any]
 HISTORY = 1200
@@ -205,22 +205,17 @@ class Feed:
         slot = report.key
         samples = peer.blocks
         previous = samples.get(slot)
+        current = BlockSample(frame, time.monotonic())
         # Trace and the addressed response can carry the same observation.
-        if previous:
-            delta = (frame.timestamp_ms - previous.timestamp_ms) & 0xFFFFFFFF
-            if delta & 0x80000000 or (not delta and previous.body == frame.body):
-                return
-        answered = peer.unanswered.pop(slot, False)
-        if previous and previous.body == frame.body:
-            samples[slot] = frame
-            if answered:
-                self._blocks_changed(peer)
+        if previous and not current.supersedes(previous):
             return
+        answered = peer.unanswered.pop(slot, False)
         if slot not in samples and len(samples) >= MAX_BLOCK_SAMPLES:
             oldest = next(iter(samples))
             del samples[oldest]
-        samples[slot] = frame
-        self._blocks_changed(peer)
+        samples[slot] = current
+        if previous is None or previous.frame.body != frame.body or answered:
+            self._blocks_changed(peer)
 
     def stock_report(self, packet: TrpcPacket) -> str | None:
         addr = packet.get("address")

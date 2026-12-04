@@ -420,6 +420,8 @@ class Gateway(FrameRenderer):
     async def command(self, name: str, args: list[str], apply: bool) -> object:
         # Validate before interrupting capture. Never retry an operator operation.
         parsed = operations.arguments(self.endpoint, self.vendor, name, args, apply)
+        if name in operations.LOCAL:
+            return await operations.execute(parsed)
         if self.lock.locked():
             raise RuntimeError("Another operation is in progress")
         async with self.lock:

@@ -144,7 +144,7 @@ def report_index(feed: Feed, key: str) -> list[Row]:
     for k in ordered(keys):
         row = _entry(*k)
         if sample := samples.get(k):
-            row.update(describe_report(sample.message))
+            row.update(describe_report(sample.frame.message))
         if k in unanswered:
             row["no_reply"] = True
         rows.append(row)
@@ -154,8 +154,8 @@ def report_index(feed: Feed, key: str) -> list[Row]:
 def _plan(feed: Feed, peer: Tn4Peer, identity: DeviceIdentity | None) -> list[BlockKey]:
     samples = peer.blocks
     keys: set[BlockKey] = {(0, None)}
-    for k, frame in samples.items():
-        slots = frame.message.block_slots
+    for k, sample in samples.items():
+        slots = sample.frame.message.block_slots
         if slots is not None and slots.header.identifiable:
             keys.add(k)
     product = identity.product if identity else None
@@ -175,8 +175,8 @@ def _plan(feed: Feed, peer: Tn4Peer, identity: DeviceIdentity | None) -> list[Bl
     if product:
         available: dict[int, int] = {}
         for block, field in AVAILABILITY_FIELDS.items():
-            if sample := samples.get((block, None)):
-                value = sample.decoded.get(field)
+            if observation := samples.get((block, None)):
+                value = observation.frame.decoded.get(field)
                 if isinstance(value, int):
                     available[block] = value
         for b in product.candidate_blocks:

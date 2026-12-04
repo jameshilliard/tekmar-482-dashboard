@@ -44,6 +44,7 @@ GROUPS = {
     "Gateway": ("panel", "led-test", "probe", "diagnostics", "update"),
 }
 VENDOR = {"gateway-info", "discover", "dump"}
+LOCAL = frozenset({"write-fields"})
 PROTECTED = {
     "--tcp",
     "--serial",
@@ -160,7 +161,7 @@ def arguments(
         else ["--tcp", f"{endpoint.address}:{endpoint.port}"]
     )
     argv = [name, *words, *connection, "--baudrate", str(endpoint.baudrate), "--json"]
-    if name == "write-fields":  # a local schema query with no transport
+    if name in LOCAL:
         argv = [name, *words, "--json"]
     if vendor:
         argv.append("--vendor")

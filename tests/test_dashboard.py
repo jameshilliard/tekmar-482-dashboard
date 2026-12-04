@@ -51,6 +51,22 @@ class LaunchDefaultsTests(unittest.TestCase):
 
 
 class FeedTests(unittest.TestCase):
+    def test_thermostat_card_retains_independently_reported_channels(self) -> None:
+        feed = Feed()
+        for tick, (data, temperature, calling) in enumerate(
+            (
+                ("01 03 29 0e06 00 0000", 70, True),
+                ("21 00 00 ffff 00 0000", 70, True),
+                ("21 00 00 1806 00 0000", 71, True),
+                ("01 00 00 ffff 00 0000", 71, False),
+                ("22 00 00 ffff 00 0000", None, False),
+            )
+        ):
+            frame = Tn4Frame(0, tick, bytes.fromhex("76f01088 " + data))
+            peer = feed.tn4_peer(feed.observe(frame))
+            assert peer is not None
+            self.assertEqual((peer.temperature_f, peer.calling), (temperature, calling))
+
     def test_local_alert_snapshot_and_reports_follow_wire_order(self) -> None:
         gateway = Gateway(ENDPOINT)
         feed = gateway.feed
@@ -668,6 +684,15 @@ class ServerTests(unittest.TestCase):
 
 
 class DeviceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_local_schema_query_never_interrupts_capture(self) -> None:
+        gw = Gateway(ENDPOINT)
+        with patch.object(gw, "start") as start, patch.object(gw, "stop") as stop:
+            async with gw.lock:
+                self.assertTrue(await gw.command("write-fields", [], False))
+            start.assert_not_called()
+            stop.assert_not_awaited()
+            self.assertEqual(gw.feed.seq, 0)
+
     async def test_only_dedicated_records_trace_normal_bus_activity(self) -> None:
         gw = Gateway(ENDPOINT)
         gw.configure_ports(range(4))

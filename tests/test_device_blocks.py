@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from tekmar_tn4 import (
     BridgeManagement,
@@ -27,6 +27,24 @@ def frame(payload: str, tick: int = 1) -> Tn4Frame:
 
 
 class InspectorTests(unittest.IsolatedAsyncioTestCase):
+    def test_sparse_block_updates_unwrap_against_elapsed_host_time(self) -> None:
+        period = 1 << 32
+        start = period - 10
+        with patch("tekmar_tn4_dashboard.feed.time.monotonic") as clock:
+            for elapsed, tick, raw, expected in (
+                (0, start, 1, 1),
+                (20, 10, 2, 2),  # Actual wrap.
+                (21, start, 1, 2),  # Late copy across the wrap.
+                (period // 2 + 40, period // 2 + 30, 3, 3),
+                (3 * period + 20, 10, 4, 4),
+                (3 * period + 21, 9, 3, 4),  # Delayed trace after an addressed reply.
+            ):
+                clock.return_value = elapsed / 1000
+                self.feed.observe(frame(f"050001 {raw:02x}", tick))
+                rows = report_index(self.feed, self.key)
+                block = next(row for row in rows if row["block"] == 5)
+                self.assertEqual(block["payload_hex"], f"050001{expected:02x}")
+
     def setUp(self) -> None:
         self.feed = Feed()
         self.identity = frame("000007 56 34 12")
@@ -129,6 +147,7 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
         self.feed.observe(sample)
         self.assertEqual(heat_row()["payload_hex"], "050000")
         self.assertNotIn("no_reply", heat_row())
+
         self.feed.block_unanswered(peer, (5, None))
         before = peer.block_version
         self.feed.remember_block(peer, sample)
@@ -137,6 +156,19 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
         self.feed.observe(latest)
         self.assertGreater(peer.block_version, before)
         self.assertNotIn("no_reply", heat_row())
+
+    def test_reported_availability_limits_boiler_instances(self) -> None:
+        self.feed.reset_sources()
+        # The 274 advertises a bit mask of the boilers whose runtime can be read.
+        self.feed.observe(
+            frame("00003f " + (102002).to_bytes(3, "little").hex() + " a40400")
+        )
+        for tick, mask, selectors in ((2, 0b1010, [1, 3]), (3, 0, [])):
+            self.feed.observe(frame(f"350001{mask:02x}", tick))
+            rows = report_index(self.feed, self.key)
+            self.assertEqual(
+                [r["selector"] for r in rows if r["block"] == 0x43], selectors
+            )
 
     async def test_progress_and_unanswered_read_preserve_previous_sample(self) -> None:
         for sample in (frame("03000101"), frame("a8000101")):

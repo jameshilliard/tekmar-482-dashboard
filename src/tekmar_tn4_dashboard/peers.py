@@ -43,6 +43,20 @@ def block_label(key: BlockKey) -> str:
     return f"{block:#04x}" + (f" / {selector}" if selector is not None else "")
 
 
+@dataclass(frozen=True, slots=True)
+class BlockSample:
+    frame: Tn4Frame
+    received_at: float
+
+    def supersedes(self, previous: BlockSample) -> bool:
+        # Unwrap the 32-bit gateway clock to the epoch nearest host elapsed time.
+        period = 1 << 32
+        expected_ms = round((self.received_at - previous.received_at) * 1000)
+        delta = self.frame.timestamp_ms - previous.frame.timestamp_ms
+        delta += ((expected_ms - delta + period // 2) // period) * period
+        return delta > 0 or (delta == 0 and self.frame.body != previous.frame.body)
+
+
 @dataclass(slots=True, kw_only=True)
 class SeenPeer:
     key: str
@@ -65,7 +79,7 @@ class Tn4Peer(SeenPeer):
     calling: bool | None = None
     block_version: int | None = None
     reports: dict[int, Tn4Message] = field(default_factory=dict)
-    blocks: dict[BlockKey, Tn4Frame] = field(default_factory=dict)
+    blocks: dict[BlockKey, BlockSample] = field(default_factory=dict)
     unanswered: dict[BlockKey, bool] = field(default_factory=dict)
 
     @property
@@ -90,12 +104,14 @@ class Tn4Peer(SeenPeer):
             if state.plant_registers(self.path)
             else None
         )
-        air = state.air_status(self.path)
-        readings = [r for r in (air.heat, air.cool) if r is not None] if air else []
+        air = state.air_channels(self.path)
+        channels = [ch for ch in (air.heat, air.cool) if ch] if air else []
+        latest = state.air_frame(self.path)
+        channels.sort(key=lambda ch: ch.frame is not latest)
         self.temperature_f = next(
-            (r.temperature_f for r in readings if r.temperature_f is not None), None
+            (t for ch in channels if (t := ch.reading.temperature_f) is not None), None
         )
-        self.calling = any(r.calling for r in readings) if readings else None
+        self.calling = any(ch.reading.calling for ch in channels) if channels else None
 
     def summary(self) -> PeerSummary:
         return {
@@ -123,7 +139,9 @@ class Tn4Peer(SeenPeer):
         if self.block_version is None:
             del row["block_version"]
         if self.blocks:
-            row["blocks"] = {block_label(k): f.decoded for k, f in self.blocks.items()}
+            row["blocks"] = {
+                block_label(k): s.frame.decoded for k, s in self.blocks.items()
+            }
         if self.unanswered:
             row["unanswered_blocks"] = {
                 block_label(k): v for k, v in self.unanswered.items()
