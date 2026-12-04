@@ -246,6 +246,32 @@ class Gateway(FrameRenderer):
                 reason = "Gateway capture configuration changed; reconnecting"
                 self.feed.state(reason, connection="offline", trace=False, errors=False)
                 raise ConnectionError(reason)
+            if "block_cache" in self.feed.status:
+                await self._cache_stats(manager)
+
+    async def _cache_stats(self, manager: BridgeManagement) -> None:
+        """Refresh MCU evidence, never send a query to a field device."""
+        stats = await manager.block_cache.stats()
+        previous = self.feed.status.get("block_cache") or {}
+        history = previous.get("changes", [])
+        if previous.get("read_discoveries") != stats.read_discoveries:
+            history = (
+                [data(c) async for c in manager.block_cache.changes()]
+                if stats.read_discoveries
+                else []
+            )
+        current = {**data(stats), "changes": history}
+        if previous != current:
+            self.feed.status["block_cache"] = current
+            self.feed.wake()
+
+    async def _cache_updates(self, manager: BridgeManagement) -> None:
+        async with manager.watch_block_cache() as updates:
+            async for event in updates:
+                self.feed.cache_update(event)
+                if "block_cache" not in self.feed.status:
+                    await self._cache_stats(manager)
+        raise ConnectionError("Gateway block cache stream ended")
 
     async def _normal(
         self, stack: AsyncExitStack, client: TekmarTn4Client, flags: BridgeFeature
@@ -280,6 +306,11 @@ class Gateway(FrameRenderer):
             )
         )
         async with asyncio.TaskGroup() as tasks:
+            cache = (
+                tasks.create_task(self._cache_updates(manager))
+                if flags & BridgeFeature.NORMAL_BLOCK_CACHE
+                else None
+            )
             identify = (
                 tasks.create_task(
                     identify_sources(self.feed, manager, self.trace_ports)
@@ -301,6 +332,8 @@ class Gateway(FrameRenderer):
                     traced=has_trace,
                 )
             finally:
+                if cache:
+                    cache.cancel()
                 self.scan.cancel()
                 self.scan = None
                 if stock_link:

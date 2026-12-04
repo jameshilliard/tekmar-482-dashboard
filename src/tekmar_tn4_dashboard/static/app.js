@@ -1072,6 +1072,13 @@ function renderDiagnostics() {
         number(st.frame_log.dropped_this_run) + " dropped")
       : "Off"],
     ["Error reporting", st.errors ? "Enabled" : "Off"],
+    ...(st.block_cache ? [
+      ["Device block cache", number(st.block_cache.used) + " / " +
+        number(st.block_cache.capacity) + " slots"],
+      ["Cache observations", number(st.block_cache.read_discoveries) +
+        " changes found by reads · " + number(st.block_cache.missed_reports) +
+        " reports not cached"],
+    ] : []),
     ["Capabilities", (st.features || []).map(tidy).join(", ")],
   ]) {
     facts.append(el("dt", k), el("dd", v ?? "—"));

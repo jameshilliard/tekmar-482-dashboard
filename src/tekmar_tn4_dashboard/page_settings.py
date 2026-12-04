@@ -130,6 +130,10 @@ class PageSettings:
             or not peer.path.node
             or not sample
             or not sample.frame.usable_for_state
+            or (
+                (cached := peer.cached_blocks.get((block, None))) is not None
+                and cached.payload != sample.frame.message.payload
+            )
             or (block, None) in peer.unanswered
             or (0, None) in peer.unanswered
         ):

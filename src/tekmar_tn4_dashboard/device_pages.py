@@ -344,21 +344,20 @@ def display_pages(model: str | None, peer: Tn4Peer | None = None) -> ScreenGuide
         items: list[ScreenItem] = []
         for item in menu.items:
             key = (item.block, None)
-            sample = source.blocks.get(key) if source else None
+            msg = source.block_message(key) if source else None
             missed = bool(source and key in source.unanswered)
             values = {}
-            if sample:
+            if msg:
                 if item.block not in decoded:
-                    msg = sample.frame.message
                     decoded[item.block] = (
                         msg.decoded if msg.block_slots is not None else {}
                     )
                 values = _values(item, model, decoded[item.block], unit)
             if missed:
                 state = "Last report · no reply" if values else "No reply"
-            elif sample and sample.frame.message.block_slots is None:
+            elif msg and msg.block_slots is None:
                 state = "Incomplete report"
-            elif sample:
+            elif msg:
                 state = "Reported" if values else "Field not reported"
             else:
                 state = "Not reported"

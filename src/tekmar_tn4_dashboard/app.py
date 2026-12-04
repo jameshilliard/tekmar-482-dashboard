@@ -245,10 +245,10 @@ def create_app(
         key: str, block: int, selector: int | None = None
     ) -> dict[str, Any]:
         peer = feed.tn4_peer(key)
-        sample = peer.blocks.get((block, selector)) if peer is not None else None
-        if sample is None:
+        message = peer.block_message((block, selector)) if peer is not None else None
+        if message is None:
             raise HTTPException(404, "No matching block report on this connection")
-        return describe_report(sample.frame.message)
+        return describe_report(message)
 
     @app.get("/api/catalog")
     async def commands() -> dict[str, Any]:

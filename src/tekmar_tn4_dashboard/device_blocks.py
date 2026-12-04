@@ -135,16 +135,15 @@ def report_index(feed: Feed, key: str) -> list[Row]:
     peer = feed.tn4_peer(key)
     if peer is None:
         return []
-    samples = peer.blocks
-    keys = set(samples)
+    keys = peer.block_keys
     if peer.path.node:
         keys.update(_plan(feed, peer, peer.identity))
     unanswered = peer.unanswered
     rows = []
     for k in ordered(keys):
         row = _entry(*k)
-        if sample := samples.get(k):
-            row.update(describe_report(sample.frame.message))
+        if message := peer.block_message(k):
+            row.update(describe_report(message))
         if k in unanswered:
             row["no_reply"] = True
         rows.append(row)
@@ -152,10 +151,10 @@ def report_index(feed: Feed, key: str) -> list[Row]:
 
 
 def _plan(feed: Feed, peer: Tn4Peer, identity: DeviceIdentity | None) -> list[BlockKey]:
-    samples = peer.blocks
     keys: set[BlockKey] = {(0, None)}
-    for k, sample in samples.items():
-        slots = sample.frame.message.block_slots
+    for k in peer.block_keys:
+        message = peer.block_message(k)
+        slots = message.block_slots if message else None
         if slots is not None and slots.header.identifiable:
             keys.add(k)
     product = identity.product if identity else None
@@ -175,8 +174,8 @@ def _plan(feed: Feed, peer: Tn4Peer, identity: DeviceIdentity | None) -> list[Bl
     if product:
         available: dict[int, int] = {}
         for block, field in AVAILABILITY_FIELDS.items():
-            if observation := samples.get((block, None)):
-                value = observation.frame.decoded.get(field)
+            if observation := peer.block_message((block, None)):
+                value = observation.decoded.get(field)
                 if isinstance(value, int):
                     available[block] = value
         for b in product.candidate_blocks:

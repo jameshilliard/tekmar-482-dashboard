@@ -88,7 +88,17 @@ class Tn4Peer(SeenPeer):
     block_version: int | None = None
     reports: dict[int, Tn4Message] = field(default_factory=dict)
     blocks: dict[BlockKey, BlockSample] = field(default_factory=dict)
+    cached_blocks: dict[BlockKey, Tn4Message] = field(default_factory=dict)
     unanswered: dict[BlockKey, bool] = field(default_factory=dict)
+
+    def block_message(self, key: BlockKey) -> Tn4Message | None:
+        if cached := self.cached_blocks.get(key):
+            return cached
+        return observed.frame.message if (observed := self.blocks.get(key)) else None
+
+    @property
+    def block_keys(self) -> set[BlockKey]:
+        return self.blocks.keys() | self.cached_blocks.keys()
 
     @property
     def model(self) -> str | None:
@@ -101,10 +111,10 @@ class Tn4Peer(SeenPeer):
 
     @property
     def display_unit(self) -> DisplayUnit | None:
-        sample = self.blocks.get((_DEVICE_PREFERENCES, None))
-        if not sample:
+        message = self.block_message((_DEVICE_PREFERENCES, None))
+        if not message:
             return None
-        match sample.frame.message.decoded.get("units"):
+        match message.decoded.get("units"):
             case 0:
                 return "F"
             case 1:
@@ -159,9 +169,11 @@ class Tn4Peer(SeenPeer):
         row: dict[str, Any] = dict(self.summary())
         if self.block_version is None:
             del row["block_version"]
-        if self.blocks:
+        if self.block_keys:
             row["blocks"] = {
-                block_label(k): s.frame.decoded for k, s in self.blocks.items()
+                block_label(k): m.decoded
+                for k in self.block_keys
+                if (m := self.block_message(k))
             }
         if self.unanswered:
             row["unanswered_blocks"] = {

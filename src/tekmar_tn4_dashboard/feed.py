@@ -8,9 +8,12 @@ from collections import deque
 from typing import Any, TypedDict
 
 from tekmar_tn4 import (
+    BlockCacheSnapshot,
+    CachedBlock,
     CaptureGap,
     GatewayTraceGap,
     Tn4Frame,
+    Tn4Message,
     Tn4Path,
     Tn4State,
     TrpcMethod,
@@ -70,6 +73,8 @@ class Feed:
         self.bins = [deque(maxlen=WINDOW) for _ in ports]
 
     def reset_sources(self) -> None:
+        self.retained: dict[Tn4Path, dict[BlockKey, Tn4Message]] = {}
+        self.status.pop("block_cache", None)
         self.block_refresh = None
         self.inventory: dict[int, Row] = {}
         self.peers: dict[str, Peer] = {}
@@ -77,6 +82,7 @@ class Feed:
         self.counters.clear()
 
     def _discard_peer(self, path: Tn4Path) -> None:
+        self.retained.pop(path, None)
         key = tn4_key(path.port, path.subnet, path.node)
         self.peers.pop(key, None)
         if self.block_refresh and self.block_refresh["key"] == key:
@@ -172,7 +178,9 @@ class Feed:
         changes = self.tn4_state.observe(frame)
         peer = self.tn4_peer(key)
         if peer is None:
-            self.peers[key] = peer = Tn4Peer(key=key, path=path)
+            self.peers[key] = peer = Tn4Peer(
+                key=key, path=path, cached_blocks=self.retained.get(path, {})
+            )
         peer.seen(f"0x{frame.message_id:03X}", time.time(), self.seq + 1)
         peer.reports[frame.message_id] = frame.message
         if frame.message.block_report is not None:
@@ -187,6 +195,30 @@ class Feed:
         self.block_version += 1
         peer.block_version = self.block_version
         self.wake()
+
+    def cache_update(self, event: BlockCacheSnapshot | CachedBlock) -> None:
+        """Restore values, never presence, traffic totals or historical frames."""
+        if isinstance(event, BlockCacheSnapshot):
+            previous, self.retained = self.retained, {}
+            for r in event.rows:
+                self.retained.setdefault(r.path, {})[r.slots.header.key] = r.message
+            for peer in self.peers.values():
+                if not isinstance(peer, Tn4Peer):
+                    continue
+                current = self.retained.get(peer.path, {})
+                old = previous.get(peer.path, {})
+                for k in old.keys() - current.keys():
+                    peer.blocks.pop(k, None)
+                peer.cached_blocks = current
+                if old != current:
+                    self._blocks_changed(peer)
+            return
+        path = event.path
+        blocks = self.retained.setdefault(path, {})
+        blocks[event.slots.header.key] = event.message
+        if found := self.tn4_peer(tn4_key(path.port, path.subnet, path.node)):
+            found.cached_blocks = blocks
+            self._blocks_changed(found)
 
     def block_unanswered(self, peer: Tn4Peer, slot: BlockKey) -> None:
         """Remember completed, unanswered dashboard reads for this route only."""

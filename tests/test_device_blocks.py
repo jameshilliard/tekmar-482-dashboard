@@ -3,7 +3,10 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from tekmar_tn4 import (
+    BlockCache,
+    BlockCacheSnapshot,
     BridgeManagement,
+    CachedBlock,
     NativeBlockBatch,
     Tn4Address,
     Tn4BlockQuery,
@@ -27,6 +30,31 @@ def frame(payload: str, tick: int = 1) -> Tn4Frame:
 
 
 class InspectorTests(unittest.IsolatedAsyncioTestCase):
+    def test_mcu_snapshot_restores_units_without_fabricating_peers_or_frames(
+        self,
+    ) -> None:
+        feed = Feed()
+        row = BlockCache.decode_delta(
+            bytes.fromhex("01 2a00 0300000000000000 01 23 05 14000201")
+        )
+        assert isinstance(row, CachedBlock)
+        feed.cache_update(BlockCacheSnapshot(3, (row,)))
+        self.assertFalse(feed.peers)
+        self.assertFalse(feed.events)
+        key = feed.observe(self.identity)
+        peer = feed.tn4_peer(key)
+        assert peer
+        self.assertEqual((peer.count, peer.display_unit), (1, "C"))
+        self.assertNotIn((0x14, None), peer.blocks)
+        self.assertTrue(
+            any(r.get("payload_hex") == "14000201" for r in report_index(feed, key))
+        )
+        feed.observe(frame("14000200"))
+        feed.cache_update(BlockCacheSnapshot(4, ()))
+        self.assertIsNone(peer.display_unit)
+        self.assertEqual(peer.count, 2)
+        self.assertFalse(feed.events)
+
     def test_sparse_block_updates_unwrap_against_elapsed_host_time(self) -> None:
         period = 1 << 32
         start = period - 10
