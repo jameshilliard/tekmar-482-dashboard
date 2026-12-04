@@ -160,7 +160,8 @@ $$("[data-operation]").forEach(
 );
 const match = (item, f, scoped = true) => {
   return (
-    (!scoped || portFilter === null || item.port === portFilter) &&
+    (!scoped || portFilter === null || item.port === portFilter ||
+      item.ports?.includes(portFilter)) &&
     (!scoped ||
       !filterPeer ||
       item.key === filterPeer ||

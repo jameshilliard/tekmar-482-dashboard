@@ -384,7 +384,7 @@ class FeedTests(unittest.TestCase):
         )
         self.assertEqual(feed.snapshot()["peers"][0]["software_version"], "J1226C")
         self.assertEqual(feed.tn4_state.paths, (Tn4Path(3, 0x35, 7),))
-        self.assertEqual(feed.events[-1]["fields"]["ports"], [1])
+        self.assertEqual(feed.events[-1]["ports"], [1])
         feed.gap(CaptureGap(1))
         self.assertFalse(feed.peers or feed.tn4_state.paths)
 
@@ -755,7 +755,8 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             frame["layout"][3]["children"][-1]["children"][0]["label"], "RX flags"
         )
-        self.assertEqual(gap["fields"], {"dropped": str(count), "ports": [2, 4]})
+        self.assertEqual(gap["fields"], {"dropped": str(count)})
+        self.assertEqual(gap["ports"], [2, 4])
         self.assertEqual(gap["quality"], "info")
         self.assertEqual(
             gap["layout"][3]["children"][2]["label"], f"Dropped records: {count}"

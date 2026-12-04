@@ -105,6 +105,11 @@ When an address moves or identifies as a different device, its previous
 settings and register values are removed from the current peer details.
 Earlier frames remain available in trace history.
 
+The dashboard checks the gateway's capture configuration every 15 seconds.
+If a gateway restarts without disconnecting its serial adapter, the dashboard
+reconnects and restores its selected trace and error subscriptions. These
+checks read the gateway itself; an idle field bus does not trigger a reconnect.
+
 Mixed and Trace use separate tN4, tRPC and Gateway tabs with independent
 scroll positions. RX and TX are relative to the gateway on the selected link.
 Extended Raw labels the gateway's own on-bus echo as TX. It is not a

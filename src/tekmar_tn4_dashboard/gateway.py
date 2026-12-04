@@ -21,21 +21,16 @@ from tekmar_tn4 import (
     ErrorSource,
     FirmwareTarget,
     GatewayEndpoint,
-    GatewayTraceGap,
     NormalTrace,
-    Packet,
     ProtocolError,
     StockFirmwareError,
     TekmarTn4Client,
-    Tn4Frame,
     TrafficCounters,
     TrpcCommand,
     TrpcMethod,
     TrpcPacket,
     TrpcService,
 )
-from tekmar_tn4.protocol.packet import TYPE_TN4
-from tekmar_tn4.raw import InvalidCapture
 from tekmar_tn4.wire_trace import observe_bridge_packets
 
 from . import operations
@@ -47,6 +42,8 @@ from .firmware_watch import managed_gateway
 from .frame_renderer import FrameRenderer
 from .identity import identify_sources
 from .presentation import data
+
+_LINK_CHECK_INTERVAL = 15
 
 
 class Gateway(FrameRenderer):
@@ -121,13 +118,7 @@ class Gateway(FrameRenderer):
                     self.feed.reset_sources()
                     self.inventory = Inventory(self.feed)
                     if self.mode == "raw":
-                        stack.enter_context(
-                            observe_bridge_packets(
-                                lambda p, tx, literal: self._wire(
-                                    p, tx, literal_header=literal, captures=False
-                                )
-                            )
-                        )
+                        stack.enter_context(observe_bridge_packets(self._wire))
                     app = await stack.enter_async_context(
                         managed_gateway(
                             self.endpoint, self.allow_stock, self._firmware_status
@@ -180,7 +171,10 @@ class Gateway(FrameRenderer):
                                 else None
                             )
                             await self._capture(
-                                stack, self._raw_frames(self.raw), traced=True
+                                stack,
+                                self._drain_raw(self.raw),
+                                self.raw.management,
+                                traced=True,
                             )
                         else:
                             normal = await stack.enter_async_context(
@@ -220,7 +214,7 @@ class Gateway(FrameRenderer):
     async def _watch_stock_link(self, client: TekmarTn4Client) -> None:
         # A power cycle does not disconnect an independently powered USB adapter.
         while True:
-            await asyncio.sleep(15)
+            await asyncio.sleep(_LINK_CHECK_INTERVAL)
             if (
                 await client.request_response(TrpcMethod.PROTOCOL_VERSION, timeout=5)
                 is None
@@ -228,6 +222,26 @@ class Gateway(FrameRenderer):
                 raise ConnectionError(
                     "Stock gateway stopped responding; checking boot mode"
                 )
+
+    async def _watch_capture(self, manager: BridgeManagement, *, traced: bool) -> None:
+        expected_mode = BridgeMode.RAW if self.mode == "raw" else BridgeMode.NORMAL
+        while True:
+            await asyncio.sleep(_LINK_CHECK_INTERVAL)
+            if expected_mode == BridgeMode.NORMAL and traced:
+                # trace_state also verifies that the gateway is still in Normal mode.
+                state = await manager.trace_state()
+                matches = state.port_mask == sum(1 << p for p in self.trace_ports)
+            else:
+                caps = await manager.capabilities()
+                matches = caps is not None and caps.mode == expected_mode
+            if matches and self.errors and self.diagnostics is not None:
+                matches = await self.diagnostics.sources() == frozenset(
+                    self.error_sources
+                )
+            if not matches:
+                reason = "Gateway capture configuration changed; reconnecting"
+                self.feed.state(reason, connection="offline", trace=False, errors=False)
+                raise ConnectionError(reason)
 
     async def _normal(
         self, stack: AsyncExitStack, client: TekmarTn4Client, flags: BridgeFeature
@@ -276,7 +290,12 @@ class Gateway(FrameRenderer):
                 else None
             )
             try:
-                await self._capture(stack, self._normal_frames(trace), traced=has_trace)
+                await self._capture(
+                    stack,
+                    self._normal_frames(trace),
+                    None if self.vendor else manager,
+                    traced=has_trace,
+                )
             finally:
                 self.scan.cancel()
                 self.scan = None
@@ -303,7 +322,12 @@ class Gateway(FrameRenderer):
             self.feed.wake()
 
     async def _capture(
-        self, stack: AsyncExitStack, source: Coroutine[Any, Any, None], *, traced: bool
+        self,
+        stack: AsyncExitStack,
+        source: Coroutine[Any, Any, None],
+        manager: BridgeManagement | None,
+        *,
+        traced: bool,
     ) -> None:
         # Schedule the main reader only after optional subscriptions have succeeded.
         try:
@@ -330,9 +354,6 @@ class Gateway(FrameRenderer):
             if reports is not None
             else [],
         )
-        if reports is None:
-            await source
-            return
 
         async def seed() -> None:
             diag = self.diagnostics
@@ -346,6 +367,7 @@ class Gateway(FrameRenderer):
             self.feed.publish("system", "info", "Gateway error totals synchronized")
 
         async def counters() -> None:
+            assert reports is not None
             async for counter in reports:
                 item = self._counter(counter)
                 self.feed.publish(
@@ -362,8 +384,11 @@ class Gateway(FrameRenderer):
             raise ConnectionError("Error reporting stream ended")
 
         async with asyncio.TaskGroup() as group:
-            group.create_task(seed())
-            group.create_task(counters())
+            if manager is not None:
+                group.create_task(self._watch_capture(manager, traced=traced))
+            if reports is not None:
+                group.create_task(seed())
+                group.create_task(counters())
             await source
             raise ConnectionError("Frame stream ended")
 
@@ -383,39 +408,12 @@ class Gateway(FrameRenderer):
                 continue
             self._wire(event.packet, event.outbound, stamp=event.host_monotonic_ns)
 
-    async def _raw_frames(self, raw: BridgeStream) -> None:
+    @staticmethod
+    async def _drain_raw(raw: BridgeStream) -> None:
+        # The wire observer has already recorded these packets in order with
+        # control replies. Loss in this separate consumer is not trace loss.
         while True:
-            record = await raw.read()
-            if isinstance(record, GatewayTraceGap):
-                body = bytes([5, record.port_mask]) + record.dropped.to_bytes(
-                    8, "little"
-                )
-                self._capture_gap(Packet(TYPE_TN4, body), record)
-            elif isinstance(record, CaptureGap):
-                self.feed.gap(record)
-            elif isinstance(record, Tn4Frame):
-                prefix = bytes((0, record.port)) + record.timestamp_ms.to_bytes(
-                    4, "little"
-                )
-                trailer = (
-                    bytes((record.rx_flags,)) if record.rx_flags is not None else b""
-                )
-                self._native(
-                    Packet(TYPE_TN4, prefix + record.body + trailer),
-                    record,
-                    "rx",
-                    observed=True,
-                    prefix=self._prefix("RX", record.port, record.timestamp_ms),
-                    gateway_ms=record.timestamp_ms,
-                )
-            elif isinstance(record, InvalidCapture):
-                prefix = (
-                    bytes((4, record.port))
-                    + record.timestamp_ms.to_bytes(4, "little")
-                    + bytes((record.reason,))
-                    + record.bit_count.to_bytes(2, "little")
-                )
-                self._invalid(Packet(TYPE_TN4, prefix + record.bits), record)
+            await raw.read()
 
     async def command(self, name: str, args: list[str], apply: bool) -> object:
         # Validate before interrupting capture. Never retry an operator operation.

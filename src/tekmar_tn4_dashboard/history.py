@@ -58,7 +58,6 @@ _SYSTEM_FIELDS = (
     "error_sources",
     "firmware_update",
     "dropped",
-    "ports",
 )
 
 
@@ -193,7 +192,7 @@ class _Minute:
         elif layer == "host":
             metric = "raw_requests" if direction == "host_tx" else "raw_results"
         elif layer == "system" and direction == "gap":
-            mask = sum(1 << p for p in fields.get("ports", ()))
+            mask = sum(1 << p for p in row.get("ports", ()))
             if mask:
                 self.gateway_drops[mask] += int(fields["dropped"])
             else:

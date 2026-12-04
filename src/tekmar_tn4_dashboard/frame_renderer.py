@@ -214,9 +214,8 @@ class FrameRenderer:
         self,
         packet: Packet,
         tx: bool,
-        *,
         literal_header: bool = False,
-        captures: bool = True,
+        *,
         stamp: int | None = None,
     ) -> None:
         direction = "host_tx" if tx else "host_rx"
@@ -270,8 +269,6 @@ class FrameRenderer:
                         ],
                     )
                     return
-                if not tx and raw[0] in (0, 4, 5) and not captures:
-                    return  # Delivered once by the stream, which also accounts for gaps.
                 if not tx:
                     record = decode_raw_packet(packet)
                     if isinstance(record, Tn4Frame):

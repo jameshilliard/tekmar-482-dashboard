@@ -3,18 +3,19 @@
 import asyncio
 from collections.abc import Iterable
 
-from tekmar_tn4 import BridgeManagement, ProtocolError, Tn4Path
+from tekmar_tn4 import BridgeManagement, ProtocolError
+from tekmar_tn4.raw import NativePortBusyError
 
 from .feed import Feed
 from .peers import Tn4Peer
 
 RETRY_SECONDS = (0, 15, 60)
+BUSY_RETRY_SECONDS = 5
 
 
 async def identify_sources(
     feed: Feed, manager: BridgeManagement, ports: Iterable[int]
 ) -> None:
-    attempts: dict[Tn4Path, tuple[int, float]] = {}
     loop = asyncio.get_running_loop()
     while True:
         for port in ports:
@@ -30,17 +31,21 @@ async def identify_sources(
                     continue
                 if p.identity is not None and p.identity.j_number is not None:
                     continue  # Unknown product, but its identity is already on record.
-                path = p.path
-                count, sent = attempts.get(path, (0, 0.0))
                 if (
-                    count < len(RETRY_SECONDS)
-                    and loop.time() - sent >= RETRY_SECONDS[count]
+                    p.identity_attempts < len(RETRY_SECONDS)
+                    and loop.time() >= p.identity_retry_at
                 ):
-                    candidates.append((count, sent, path))
+                    candidates.append(p)
             if candidates:
-                count, _, path = min(candidates, key=lambda c: (c[0], c[1]))
+                peer = min(
+                    candidates, key=lambda p: (p.identity_attempts, p.identity_retry_at)
+                )
+                path = peer.path
                 try:
                     await manager.request_identity(path)
+                except NativePortBusyError:
+                    peer.identity_retry_at = loop.time() + BUSY_RETRY_SECONDS
+                    continue
                 except (ProtocolError, TimeoutError) as err:
                     feed.publish(
                         "system",
@@ -53,5 +58,9 @@ async def identify_sources(
                             "reason": str(err),
                         },
                     )
-                attempts[path] = count + 1, loop.time()
+                peer.identity_attempts += 1
+                if peer.identity_attempts < len(RETRY_SECONDS):
+                    peer.identity_retry_at = (
+                        loop.time() + RETRY_SECONDS[peer.identity_attempts]
+                    )
         await asyncio.sleep(1)

@@ -26,13 +26,6 @@ _FULL_AUTO_VACUUM = 1
 _LOGGER = logging.getLogger(__name__)
 
 
-def _port_mask(row: Row) -> int:
-    ports = row.get("ports", ())
-    if row["direction"] == "gap":
-        ports = row.get("fields", {}).get("ports", ports)
-    return sum(1 << port for port in ports)
-
-
 @dataclass(frozen=True, slots=True)
 class FrameRange:
     after_id: int = 0
@@ -211,7 +204,7 @@ class FrameLog:
                         r["at"],
                         r["layer"],
                         r.get("port"),
-                        _port_mask(r),
+                        sum(1 << port for port in r.get("ports", ())),
                         r.get("message_id"),
                         r["quality"],
                         json.dumps(r, separators=(",", ":")),

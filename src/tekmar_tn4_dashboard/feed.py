@@ -139,7 +139,7 @@ class Feed:
         lost = gap.dropped
         fields: Row = {"dropped": str(lost)}
         if isinstance(gap, GatewayTraceGap):
-            fields["ports"] = list(gap.ports)
+            detail["ports"] = list(gap.ports)
             ports = ", ".join(map(str, gap.ports))
             reason = f"Gateway dropped {lost} trace records across ports {ports}"
         else:

@@ -67,6 +67,16 @@ class HistoryTests(unittest.TestCase):
             feed.gap(GatewayTraceGap(9, 0b01100))
             feed.gap(GatewayTraceGap(3, 0b00010))
             feed.gap(CaptureGap(4))
+            snapshot = feed.history.snapshot()
+            for port, masks in ((1, [[1]]), (2, [[2, 3]]), (3, [[2, 3]]), (4, [])):
+                result = snapshot.search(
+                    TraceQuery(port=port, direction="gap"),
+                    limit=10,
+                    after_seq=0,
+                    before_seq=None,
+                    include_hex=False,
+                )
+                self.assertEqual([row["ports"] for row in result["records"]], masks)
             timeline = feed.history.timeline(30, 2, 4)
             self.assertTrue(timeline["history_truncated"])
             self.assertEqual(

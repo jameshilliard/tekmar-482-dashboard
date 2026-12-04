@@ -2,7 +2,8 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from tekmar_tn4 import DeviceIdentity, Tn4Path
+from tekmar_tn4 import DeviceIdentity, GatewayTraceGap, Tn4Path
+from tekmar_tn4.raw import NativePortBusyError
 
 from tekmar_tn4_dashboard.feed import Feed
 from tekmar_tn4_dashboard.identity import identify_sources
@@ -10,6 +11,46 @@ from tekmar_tn4_dashboard.peers import Tn4Peer, TrpcPeer
 
 
 class IdentityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_retry_budget_belongs_to_the_peer_not_the_address(self) -> None:
+        feed = Feed()
+        path = Tn4Path(1, 0x42, 7)
+        original = Tn4Peer(key="test", path=path)
+        feed.peers["test"] = original
+        replacement = Tn4Peer(key="test", path=path)
+        manager = AsyncMock()
+        manager.request_identity.side_effect = [
+            NativePortBusyError(),
+            None,
+            None,
+            None,
+            None,
+        ]
+        ticks = 0
+
+        async def tick(_seconds: float) -> None:
+            nonlocal ticks
+            ticks += 1
+            if ticks == 1:
+                self.assertEqual(original.identity_attempts, 0)
+            if ticks == 5:
+                self.assertEqual(manager.request_identity.await_count, 4)
+                self.assertEqual(original.identity_attempts, 3)
+                feed.gap(GatewayTraceGap(1, 1 << path.port))
+                self.assertNotIn("test", feed.peers)
+                feed.peers["test"] = replacement
+            if ticks == 6:
+                raise asyncio.CancelledError
+
+        with (
+            patch("tekmar_tn4_dashboard.identity.asyncio.sleep", tick),
+            patch("tekmar_tn4_dashboard.identity.RETRY_SECONDS", (0, 0, 0)),
+            patch("tekmar_tn4_dashboard.identity.BUSY_RETRY_SECONDS", 0),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            await identify_sources(feed, manager, (1,))
+        self.assertEqual(replacement.identity_attempts, 1)
+        self.assertEqual(manager.request_identity.await_count, 5)
+
     async def test_only_observed_addressable_unknown_sources_on_selected_ports(
         self,
     ) -> None:

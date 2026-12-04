@@ -93,6 +93,7 @@ function rowFor(e, columns, open, directory) {
     cells.payload.append(parameters(e.fields));
   if (!bus.hasChildNodes()) {
     if (e.port != null) bus.append(label("small", "Bus " + e.port));
+    else if (e.ports?.length) bus.append(label("small", "Bus " + e.ports.join(", ")));
     else bus.remove();
   }
   const summary = cells.message || cells.method;
