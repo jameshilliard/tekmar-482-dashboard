@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 from uuid import UUID, uuid4
 
 from tekmar_tn4 import (
@@ -18,6 +18,9 @@ from tekmar_tn4.protocol.tn4 import BlockKey
 
 from .presentation import data
 
+type DisplayUnit = Literal["F", "C"]
+_DEVICE_PREFERENCES = 0x14
+
 
 class PeerReading(TypedDict):
     key: str
@@ -29,6 +32,7 @@ class PeerReading(TypedDict):
 
 
 class PeerSummary(PeerReading):
+    display_unit: DisplayUnit | None
     port: int | None
     subnet: int | None
     node: int | None
@@ -95,6 +99,18 @@ class Tn4Peer(SeenPeer):
     def address(self) -> int | None:
         return self.path.address.tha_address(self.path.port)
 
+    @property
+    def display_unit(self) -> DisplayUnit | None:
+        sample = self.blocks.get((_DEVICE_PREFERENCES, None))
+        if not sample:
+            return None
+        match sample.frame.message.decoded.get("units"):
+            case 0:
+                return "F"
+            case 1:
+                return "C"
+        return None
+
     def update_state(self, state: Tn4State, seq: int) -> None:
         self.updated_seq = seq
         self.identity = state.identity(self.path)
@@ -133,6 +149,7 @@ class Tn4Peer(SeenPeer):
             else None,
             "message": self.message,
             "temperature_f": self.temperature_f,
+            "display_unit": self.display_unit,
             "calling": self.calling,
             "block_version": self.block_version,
         }
@@ -185,6 +202,7 @@ class TrpcPeer(SeenPeer):
     def summary(self) -> PeerSummary:
         return {
             **self.reading(),
+            "display_unit": None,
             "port": None,
             "subnet": None,
             "node": None,

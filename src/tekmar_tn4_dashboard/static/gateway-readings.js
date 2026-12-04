@@ -1,3 +1,4 @@
+import { temperatureNumber } from "./temperature.js";
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
   n.className = cls;
@@ -39,22 +40,24 @@ function strip(section, choices, current, labels) {
   }
   section.append(track);
 }
-function temperature(label, icon, reading, target, targetName) {
-  const t = tile(label, icon), f = reading?.fahrenheit, c = reading?.celsius;
-  valueLine(t, present(f) ? f.toFixed(1) : null, present(f) ? "°F" : "", present(c) ? c.toFixed(1) + " °C" : "");
-  const set = target?.fahrenheit;
-  if (present(f) && present(set)) {
+function temperature(label, icon, reading, target, targetName, unit) {
+  const t = tile(label, icon), scaleUnit = unit === "C" ? "°C" : "°F";
+  const value = present(reading?.fahrenheit) ? temperatureNumber(reading.fahrenheit, unit) : null;
+  valueLine(t, present(value) ? value.toFixed(1) : null, present(value) ? scaleUnit : "",
+    !unit && present(reading?.celsius) ? reading.celsius.toFixed(1) + " °C" : "");
+  const set = present(target?.fahrenheit) ? temperatureNumber(target.fahrenheit, unit) : null;
+  if (present(value) && present(set)) {
     const scale = el("div", "temperature-scale");
     scale.setAttribute("aria-hidden", "true");
     // Fit the two observations. The drawn scale is not a device operating limit.
-    const lo = Math.floor((Math.min(f, set) - 1) / 5) * 5, hi = Math.ceil((Math.max(f, set) + 1) / 5) * 5;
-    for (const [kind, n] of [["target-mark", set], ["measured-mark", f]]) {
+    const lo = Math.floor((Math.min(value, set) - 1) / 5) * 5, hi = Math.ceil((Math.max(value, set) + 1) / 5) * 5;
+    for (const [kind, n] of [["target-mark", set], ["measured-mark", value]]) {
       const mark = el("i", kind);
       mark.style.left = (100 * (n - lo) / (hi - lo)) + "%";
       scale.append(mark);
     }
-    const caption = el("small", "target-caption", targetName + " target " + set.toFixed(1) + " °F");
-    caption.title = "Dot: measured temperature. Tick: target. Scale: " + lo + " to " + hi + " °F.";
+    const caption = el("small", "target-caption", targetName + " target " + set.toFixed(1) + " " + scaleUnit);
+    caption.title = "Dot: measured temperature. Tick: target. Scale: " + lo + " to " + hi + " " + scaleUnit + ".";
     t.append(scale, caption);
   }
   return t;
@@ -63,7 +66,7 @@ function named(v, known) {
   return known[v?.name] ?? (v == null ? null : "Unknown" + (v.raw == null ? "" : " (" + v.raw + ")"));
 }
 
-export function gatewayReadings(settings, raw, events) {
+export function gatewayReadings(settings, raw, events, unit) {
   const band = el("section", "gateway-readings"), grid = el("div", "gateway-instruments");
   band.setAttribute("aria-label", "Gateway readings");
   band.append(el("h3", "", "Gateway readings"), grid);
@@ -72,9 +75,9 @@ export function gatewayReadings(settings, raw, events) {
   const side = [demand, mode].find(key => key === "heat" || key === "cool");
   if (has("current_temperature"))
     grid.append(temperature("Room temperature", "thermometer", settings.current_temperature,
-      side ? settings[side + "_setpoints"]?.current : null, side === "heat" ? "Heat" : "Cool"));
+      side ? settings[side + "_setpoints"]?.current : null, side === "heat" ? "Heat" : "Cool", unit));
   if (has("current_floor_temperature"))
-    grid.append(temperature("Floor temperature", "layers", settings.current_floor_temperature, settings.slab_setpoints?.current, "Floor"));
+    grid.append(temperature("Floor temperature", "layers", settings.current_floor_temperature, settings.slab_setpoints?.current, "Floor", unit));
   if (has("relative_humidity")) {
     const t = tile("Relative humidity", "droplets"), rh = settings.relative_humidity;
     valueLine(t, present(rh) ? rh : null, present(rh) ? "%" : "");

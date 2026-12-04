@@ -1,5 +1,6 @@
 import { fieldDiagram, scalar, supportedCapabilities } from "./parameters.js";
 import { gatewayReadings, readingKeys } from "./gateway-readings.js";
+import { temperatureText } from "./temperature.js";
 
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -14,11 +15,11 @@ const names = {
 const indexed = new Set(["heat", "cool", "floor", "fan"]);
 const pretty = key => key.replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
 
-function readings(control, value, raw) {
+function readings(control, value, raw, unit) {
   const dl = el("dl", "setting-values");
   function add(label, v, code) {
     const pair = el("div", ""), dd = el("dd", "");
-    const text = v?.name ? pretty(v.name) : typeof v === "number" ? v + "%" : scalar(v);
+    const text = v?.name ? pretty(v.name) : typeof v === "number" ? v + "%" : scalar(v, unit);
     dd.textContent = text ?? "Not reported";
     // Temperatures already include their raw value in the shared formatter.
     const wire = v?.raw ?? code;
@@ -74,14 +75,15 @@ export class ThermostatSettings {
     this.fallbackTitle.hidden = !this.fallback.childElementCount;
   }
 
-  update(runtime) {
-    if (this.last === runtime) return;
+  update(runtime, unit = runtime.display_unit) {
+    if (this.last === runtime && this.unit === unit) return;
     this.last = runtime;
-    const d = {...this.device, ...runtime};
+    this.unit = unit;
+    const d = {...this.device, ...runtime, display_unit: unit};
     const settings = d.settings || {}, raw = d.raw_settings || {}, controls = d.controls || [];
     this.controls.update(d);
     const f = "current_temperature" in settings ? settings.current_temperature?.fahrenheit : d.temperature_f;
-    this.lcd.textContent = Number.isFinite(f) ? f.toFixed(1) + "°" : "—";
+    this.lcd.textContent = temperatureText(f, unit, true);
     for (const [key, {control}] of Object.entries(this.bindings)) {
       const adjustable = controls.includes(control);
       let group = this.groups.get(key);
@@ -96,9 +98,9 @@ export class ThermostatSettings {
         group.append(el("span", "setting-source", "Gateway"), el("strong", "", names[control]), el("dl", ""));
         this.groups.set(key, group);
       }
-      const signature = JSON.stringify([settings[key], raw[key]]);
+      const signature = JSON.stringify([settings[key], raw[key], unit]);
       if (group.dataset.reading !== signature) {
-        group.children[2].replaceWith(readings(control, settings[key], raw[key]));
+        group.children[2].replaceWith(readings(control, settings[key], raw[key], unit));
         group.dataset.reading = signature;
       }
       const toggle = group.querySelector("button.adjust-setting");
@@ -117,9 +119,9 @@ export class ThermostatSettings {
       }
     }
     this.place();
-    const signature = JSON.stringify([settings, raw, d.setback_events]);
+    const signature = JSON.stringify([settings, raw, d.setback_events, unit]);
     if (signature !== this.readingSignature) {
-      this.instruments.replaceChildren(gatewayReadings(settings, raw, d.setback_events));
+      this.instruments.replaceChildren(gatewayReadings(settings, raw, d.setback_events, unit));
       this.extra.replaceChildren();
       facts(this.extra, "Other gateway settings", Object.fromEntries(Object.entries(settings)
         .filter(([k]) => !readingKeys.has(k) && !(k in this.bindings))));

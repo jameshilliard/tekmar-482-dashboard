@@ -1,5 +1,6 @@
 import { wireDiagram } from "./wire.js";
 import { parameters } from "./parameters.js";
+import { temperatureText } from "./temperature.js";
 
 const make = (tag, cls, text) => {
   const el = document.createElement(tag);
@@ -33,7 +34,7 @@ export function instrument(d) {
           : type === "snow"
             ? "MELT"
             : "—"
-        : d.temperature_f.toFixed(1) + "°",
+        : temperatureText(d.temperature_f, d.display_unit, true),
     ),
     make("span", "keys"),
     make("span", "pins"),

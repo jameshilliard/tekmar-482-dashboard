@@ -13,6 +13,7 @@ import { wireDiagram } from "./wire.js";
 import { BlockList, DeviceBlocks } from "./device-blocks.js";
 import { DevicePages } from "./device-pages.js";
 import { ThermostatSettings } from "./thermostat-settings.js";
+import { settingTemperature, temperatureText } from "./temperature.js";
 import { periodName } from "./gateway-readings.js";
 import { Viewfinder } from "./viewfinder.js";
 const $ = (q, root = document) => root.querySelector(q);
@@ -407,7 +408,7 @@ function render({skipMonitor = false} = {}) {
       return [
         source,
         p.port,
-        p.temperature_f == null ? "—" : p.temperature_f.toFixed(1) + " °F",
+        temperatureText(p.temperature_f, p.display_unit),
         number(p.count),
       ];
     },
@@ -457,6 +458,7 @@ function showCards(peers, search) {
       d.node,
       d.subnet,
       d.temperature_f,
+      d.display_unit,
       d.routes?.map((p) => p.key),
       summary,
     ]);
@@ -495,6 +497,7 @@ function showCards(peers, search) {
       {
         ...d,
         temperature_f: d.temperature_f ?? p?.temperature_f,
+        display_unit: p?.display_unit,
         software_version: d.software_version ?? p?.software_version,
       },
       thermostatSummary(r?.settings, p),
@@ -570,7 +573,8 @@ function updateBlockPanels() {
         $("#detail").close();
         openThermostat = null;
       } else {
-        view.update(runtime);
+        const route = inventoryPaths([d], state.peers).get(d.key);
+        view.update(runtime, route?.display_unit ?? null);
         if (view.route) placeRouteSettings(view);
       }
     }
@@ -672,6 +676,7 @@ async function deviceDetails(address) {
     const d = await resp.json(),
       intro = el("div", null, "device-intro");
     const native = d.native_sources || [];
+    d.display_unit = inventoryPaths([d], native).get(d.key)?.display_unit ?? null;
     const identity = el("div", null, "device-identity");
     identity.append(el("strong", d.family ? tidy(d.family) : "Device"),
       el("span", [busLabel(d.port), "tHA " + d.address,
@@ -757,9 +762,10 @@ function settingEditor(d, choices, inHeader = false) {
   let value, base, step, temperature;
   function update() {
     display.textContent =
-      value == null ? "Not reported" : value + (temperature ? " °C" : " %");
-    alternate.hidden = !temperature || value == null;
-    alternate.textContent = alternate.hidden ? "" : (value * 1.8 + 32).toFixed(1) + " °F";
+      value == null ? "Not reported" : temperature ?
+        (d.display_unit ? temperatureText(value * 1.8 + 32, d.display_unit) : value + " °C") : value + " %";
+    alternate.hidden = !temperature || value == null || Boolean(d.display_unit);
+    alternate.textContent = alternate.hidden ? "" : temperatureText(value * 1.8 + 32, "F");
     apply.disabled =
       setting.value === "mode"
         ? !mode.value || mode.value === base
@@ -826,7 +832,7 @@ function settingEditor(d, choices, inHeader = false) {
   form.onsubmit = (e) => {
     e.preventDefault();
     if (apply.disabled) return;
-    const {key, owner} = d, baseline = base;
+    const {key, owner, display_unit} = d, baseline = base;
     review({
       name: "device-setting",
       apply: true,
@@ -837,17 +843,18 @@ function settingEditor(d, choices, inHeader = false) {
         setback: Number(slot.value),
         value: setting.value === "mode" ? mode.value : value,
       },
-    }, {
+    }, {displayUnit: display_unit,
       valid: () => {
         const current = state.device_details[key];
         return form.isConnected && $("#detail").open && connected && state.status.connection === "online" &&
-          current && current.owner === owner && current.controls?.includes(setting.value) && reported(current) === baseline;
+          current && current.owner === owner && current.controls?.includes(setting.value) && reported(current) === baseline &&
+          (!temperature || display_unit === d.display_unit);
       },
       report: (result, error) => {
         status.textContent = error || ["Gateway reply", result.service, result.method].filter(Boolean).join(" · ");
         const current = state.device_details[key];
         if (current && current.owner === owner && (!error || reported(current) !== baseline)) {
-          d = current;
+          d = {...d, ...current};
           reset();
         }
       },
@@ -859,6 +866,7 @@ function settingEditor(d, choices, inHeader = false) {
       const clean = apply.disabled;
       d = next;
       if (clean) reset();
+      else update();
     },
     focus(control) {
       if (!choices.includes(control)) return false;
@@ -968,7 +976,7 @@ async function peerDetails(p) {
         software_version: p.software_version,
         family: p.family,
         air_temperature:
-          p.temperature_f == null ? null : p.temperature_f.toFixed(1) + " °F",
+          p.temperature_f == null ? null : temperatureText(p.temperature_f, p.display_unit),
         calling: p.calling,
         last_observation: stamp(p.last),
         frames: p.count,
@@ -1246,7 +1254,7 @@ function reviewPage(change, title, before, after, peer, valid, report) {
     el("small", "tekmar " + peer.model + " · Port " + peer.port + " · Subnet " + peer.subnet + " · Node " + peer.node));
   review({name: "page-setting", apply: true, values: change}, {preview, valid, report});
 }
-function review(payload, {preview, valid, report} = {}) {
+function review(payload, {preview, valid, report, displayUnit} = {}) {
   if (!canRun(report)) return;
   pending = {payload, valid, report};
   const settings = { ...payload.values };
@@ -1259,7 +1267,7 @@ function review(payload, {preview, valid, report} = {}) {
     const period = Object.keys(catalog.setbacks).find(k => catalog.setbacks[k] === setback)?.toLowerCase();
     const preview = el("section", null, "setting-review");
     preview.append(el("h3", adjustmentLabels[setting]), el("strong", isMode ? tidy(value) :
-      temp ? value + " °C / " + (value * 1.8 + 32).toFixed(1) + " °F" : value + "%"),
+      temp ? settingTemperature(value, displayUnit) : value + "%"),
     el("small", ["tHA " + address, !isMode && !setting.startsWith("humidity") && period ? periodName(period) : ""].filter(Boolean).join(" · ")));
     $("#review").replaceChildren(preview);
   } else {

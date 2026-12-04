@@ -590,7 +590,7 @@ def main() -> None:
                     expect(refresh).to_be_enabled()
                     expect(target.locator("output")).to_have_text("20.5 °C")
                     expect(room.locator(".metric-value")).to_have_text("68.9")
-                    expect(modal.locator(".device-intro .lcd")).to_have_text("68.9°")
+                    expect(modal.locator(".device-intro .lcd")).to_have_text("68.9°F")
                     expect(
                         instruments.get_by_role("region", name="Active demand").locator(
                             "[aria-current]"
@@ -635,6 +635,18 @@ def main() -> None:
                         "no longer current"
                     )
                     expect(target.locator("output")).to_have_text("21 °C")
+                    for stamp, setting_unit, lcd, target_text in (
+                        (701, 1, "20.5°C", "21.0 °C"),
+                        (702, 0, "68.9°F", "69.8 °F"),
+                        (703, 255, "68.9°F", "21 °C"),
+                    ):
+                        prefs = Tn4Message(
+                            0x2E7, path, bytes([0x14, 0, 2, setting_unit])
+                        )
+                        feed.observe(Tn4Frame(1, stamp, prefs.to_bytes()))
+                        feed.publish("system", "info", "Fixture display preference")
+                        expect(modal.locator(".device-intro .lcd")).to_have_text(lcd)
+                        expect(target.locator("output")).to_have_text(target_text)
                     mode_editor.get_by_label("Mode", exact=True).select_option("OFF")
                     mode_editor.get_by_role("button", name="Review mode change").click()
                     expect(confirm.locator(".setting-review")).to_contain_text("OFF")

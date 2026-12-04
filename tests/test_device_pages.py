@@ -78,6 +78,26 @@ class DevicePageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.items("530")["Set heat room"]["values"], {})
         self.assertIsNone(display_pages("999", peer))
 
+    def test_display_unit_follows_supported_route_preferences_without_changing_targets(
+        self,
+    ) -> None:
+        self.identify(107201, 1234)
+        self.observe(bytes.fromhex("05001f 2828282828"))
+        peer = self.feed.tn4_peer(self.key)
+        assert peer is not None
+        baseline = self.items("532")["Set room"]["control"]
+        for report, unit, expected in (
+            ("140002 fe00", "F", "68 °F"),  # Positional: ignore padding.
+            ("140002 01", "C", "20.0 °C"),  # Compact, same device and target.
+            ("140002 ff", None, "68 °F / 20.0 °C"),
+            ("140001 01", None, "68 °F / 20.0 °C"),  # Access, not units.
+        ):
+            self.observe(bytes.fromhex(report))
+            self.assertEqual(peer.summary()["display_unit"], unit)
+            item = self.items("532")["Set room"]
+            self.assertEqual(item["values"]["Wake"], expected)
+            self.assertEqual(item["control"], baseline)
+
     def test_absent_empty_unknown_and_zero_are_distinct(self) -> None:
         self.identify(105102, 1222)
         self.observe(bytes.fromhex("09000100"))

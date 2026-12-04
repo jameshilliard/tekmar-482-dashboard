@@ -1,3 +1,4 @@
+import { temperatureText } from "./temperature.js";
 // Preserve nested protocol structure while keeping every value in one column.
 const slots = ["Wake", "Unoccupied", "Occupied", "Sleep", "Away"];
 const title = (key) =>
@@ -25,16 +26,14 @@ export function supportedCapabilities(flags) {
   section.append(heading, list);
   return section;
 }
-export function scalar(value) {
+export function scalar(value, unit) {
   if (value == null) return "Not reported";
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value !== "object") return String(value).replaceAll("_", " ");
   if (value.fahrenheit != null && value.celsius != null)
     return (
-      Number(value.fahrenheit).toFixed(1) +
-      " °F / " +
-      Number(value.celsius).toFixed(1) +
-      " °C" +
+      (unit ? temperatureText(value.fahrenheit, unit) : temperatureText(value.fahrenheit, "F") +
+        " / " + temperatureText(value.fahrenheit, "C")) +
       (value.raw != null ? " (raw " + value.raw + ")" : "")
     );
   return null;
@@ -155,7 +154,7 @@ export function thermostatSummary(settings = {}, peer = {}) {
         mode === key ||
         (key === "slab" && mode === "heat"))
     )
-      summary.push(name + " target " + Number(reading).toFixed(1) + " °F");
+      summary.push(name + " target " + temperatureText(reading, peer?.display_unit));
   }
   const demand = settings.active_demand?.name;
   if (demand) summary.push(title(demand));

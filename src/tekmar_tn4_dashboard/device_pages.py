@@ -16,7 +16,7 @@ from tekmar_tn4.protocol.tn4.payloads.thermostat import (
 
 from .feed import Feed
 from .page_settings import PageChange, PageControl, PageSettings, apply_page_change
-from .peers import Tn4Peer
+from .peers import DisplayUnit, Tn4Peer
 
 _MANUAL = "https://www.watts.com/dfsmedia/0533dbba17714b1ab581ab07a4cbb521/"
 
@@ -53,6 +53,7 @@ class ScreenMenu(TypedDict):
 
 class ScreenGuide(TypedDict):
     model: str
+    display_unit: DisplayUnit | None
     owner: str | None
     manual: str
     menus: list[ScreenMenu]
@@ -259,12 +260,22 @@ _GUIDES = {
 }
 
 
-def _temperature(f: float) -> str:
-    return f"{f:g} °F / {(f - 32) / 1.8:.1f} °C"
+def _temperature(f: float, unit: DisplayUnit | None) -> str:
+    fahrenheit, celsius = f"{f:g} °F", f"{(f - 32) / 1.8:.1f} °C"
+    return (
+        celsius
+        if unit == "C"
+        else fahrenheit
+        if unit == "F"
+        else f"{fahrenheit} / {celsius}"
+    )
 
 
 def _values(
-    item: Item, model: str, fields: dict[str, str | int | float]
+    item: Item,
+    model: str,
+    fields: dict[str, str | int | float],
+    unit: DisplayUnit | None,
 ) -> dict[str, str]:
     if item.field is None:
         target = ThermostatTarget(item.block)
@@ -277,7 +288,7 @@ def _values(
             if value is None:
                 text = "Unavailable"
             elif target.temperature:
-                text = _temperature(round(float(value) * 1.8 + 32, 1))
+                text = _temperature(round(float(value) * 1.8 + 32, 1), unit)
             elif target is ThermostatTarget.FAN and value == 0:
                 text = "Auto"
             elif target is not ThermostatTarget.FAN and value == 0:
@@ -302,7 +313,7 @@ def _values(
         }
     if item.field.endswith("_f"):
         if isinstance(reported, (float, int)):
-            return {"": _temperature(reported)}
+            return {"": _temperature(reported, unit)}
         base = item.field.removesuffix("_f")
         reported = fields.get(base)
         if reported is None and base + "_raw" in fields:
@@ -322,6 +333,7 @@ def display_pages(model: str | None, peer: Tn4Peer | None = None) -> ScreenGuide
     if not model or (guide := _GUIDES.get(model)) is None:
         return None
     source = peer if peer and peer.model == model else None
+    unit = source.display_unit if source else None
     settings = (
         PageSettings(source) if source and source.family == "thermostat" else None
     )
@@ -341,7 +353,7 @@ def display_pages(model: str | None, peer: Tn4Peer | None = None) -> ScreenGuide
                     decoded[item.block] = (
                         msg.decoded if msg.block_slots is not None else {}
                     )
-                values = _values(item, model, decoded[item.block])
+                values = _values(item, model, decoded[item.block], unit)
             if missed:
                 state = "Last report · no reply" if values else "No reply"
             elif sample and sample.frame.message.block_slots is None:
@@ -365,6 +377,7 @@ def display_pages(model: str | None, peer: Tn4Peer | None = None) -> ScreenGuide
         pages.append({"name": menu.name, "page": menu.page, "items": items})
     return {
         "model": model,
+        "display_unit": unit,
         "owner": source.owner.hex if source else None,
         "manual": _MANUAL + manual,
         "menus": pages,

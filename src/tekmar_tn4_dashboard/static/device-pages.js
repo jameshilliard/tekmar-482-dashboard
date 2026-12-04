@@ -1,3 +1,4 @@
+import { settingTemperature } from "./temperature.js";
 const el = (tag, cls, text) => {
   const node = document.createElement(tag);
   if (cls) node.className = cls;
@@ -15,9 +16,9 @@ function tool(title, icon, click) {
   button.onclick = click;
   return button;
 }
-function physical(control, value) {
+function physical(control, value, unit) {
   return control.labels[value] ?? (control.unit === "°C" ?
-    value + " °C / " + (value * 1.8 + 32).toFixed(1) + " °F" : value + "%");
+    settingTemperature(value, unit) : value + "%");
 }
 
 // Keep each menu and its navigation mounted as new reports arrive.
@@ -95,7 +96,7 @@ export class DevicePages {
       const row = this.rows[i++], entries = Object.entries(item.values);
       row.source.disabled = !this.blocks?.rows.has(blockId(item.block));
       const control = this.available && guide.owner ? item.control : null;
-      const stamp = JSON.stringify([entries, item.state, control, guide.owner]);
+      const stamp = JSON.stringify([entries, item.state, control, guide.owner, guide.display_unit]);
       if (row.stamp === stamp) continue;
       if (this.draft?.row === row) {
         this.dismiss();
@@ -128,6 +129,7 @@ export class DevicePages {
     this.feedback.textContent = "";
     delete this.feedback.dataset.error;
     const base = control.current[period], choices = control.choices;
+    const format = v => physical(control, v, this.report?.display_unit);
     let value = base;
     const form = el("form", "screen-editor"), submit = el("button", "primary", "Review change");
     form.ariaLabel = "Edit " + name;
@@ -144,7 +146,7 @@ export class DevicePages {
       const down = tool("Decrease " + name, "chevron-left", () => step(-1));
       const up = tool("Increase " + name, "chevron-right", () => step(1));
       function update() {
-        out.textContent = physical(control, value);
+        out.textContent = format(value);
         down.disabled = value === choices[0];
         up.disabled = value === choices.at(-1);
         submit.disabled = value === base;
@@ -158,7 +160,7 @@ export class DevicePages {
       input = el("select");
       input.ariaLabel = name;
       for (const v of new Set([base, ...choices])) {
-        const option = new Option(physical(control, v), v);
+        const option = new Option(format(v), v);
         option.disabled = !choices.includes(v);
         input.add(option);
       }
@@ -173,13 +175,13 @@ export class DevicePages {
       if (submit.disabled) return;
       const peer = this.peer, change = {peer: peer.key, owner, setting: control.setting,
         period, baseline: control.baseline, value};
-      this.review(change, name, physical(control, base), physical(control, value), peer,
+      this.review(change, name, format(base), format(value), peer,
         () => this.draft?.form === form && form.isConnected && Boolean(form.closest("dialog[open]")),
         (result, error) => {
           if (this.draft && this.draft.form !== form) return;
           if (this.draft?.form === form) this.dismiss();
           this.feedback.textContent = error || (result === "confirmed" ? "Device confirmed: " : "Already set: ") +
-            name + " · " + physical(control, value);
+            name + " · " + format(value);
           this.feedback.dataset.error = String(Boolean(error));
         });
     };
