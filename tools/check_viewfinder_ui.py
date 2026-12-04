@@ -172,6 +172,12 @@ def main() -> None:
             page = browser.new_page()
             page.goto(stock_base)
             expect(page.locator("#vf-rows tr")).to_have_count(1)
+            nav = page.get_by_role("navigation", name="Workspace")
+            expect(nav.get_by_role("button")).to_have_text(
+                ["Viewfinder", "Diagnostics"]
+            )
+            expect(page.locator("#connection")).to_have_text("Archive only")
+            expect(page.locator("#operator")).to_be_hidden()
             layer = page.get_by_label("Archive layer")
             expect(layer).to_have_value("")
             layer.select_option("tn4")

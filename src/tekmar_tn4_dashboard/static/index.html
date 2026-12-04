@@ -18,8 +18,8 @@
         <div><b>tekmarshark</b><small>TEKMAR tN4</small></div>
       </div>
       <nav aria-label="Workspace">
-        <button data-page="monitor" class="selected">
-          <i data-icon="activity"></i>Network monitor
+        <button data-page="monitor" data-live-only data-title="Network monitor" aria-current="page">
+          <i data-icon="activity"></i>Monitor
         </button>
         <button data-page="viewfinder" title="Viewfinder">
           <i data-icon="scan-line"></i>Viewfinder
@@ -27,10 +27,10 @@
         <button data-page="diagnostics">
           <i data-icon="chart-no-axes-combined"></i>Diagnostics
         </button>
-        <button data-page="clients" title="Clients">
+        <button data-page="clients" data-live-only>
           <i data-icon="network"></i>Clients
         </button>
-        <button data-page="operations">
+        <button data-page="operations" data-live-only>
           <i data-icon="sliders-horizontal"></i>Operations
         </button>
       </nav>
@@ -46,15 +46,6 @@
       </div>
     </header>
     <main>
-      <header class="bar">
-        <span class="crumb"
-          ><i data-icon="network"></i>Workspace <span>/</span>
-          <b id="crumb">Network monitor</b></span
-        >
-        <button id="operator" class="plain">
-          <i data-icon="lock-keyhole"></i><span>Observer</span>
-        </button>
-      </header>
       <div class="content">
         <aside
           id="firmware-warning"
@@ -82,13 +73,14 @@
             </ol>
           </div>
         </aside>
-        <div class="heading">
-          <div>
-            <div class="eyebrow"><span class="dash"></span>GATEWAY CONSOLE</div>
-            <h1 id="title">Network monitor</h1>
+        <header class="heading">
+          <h1 id="title">Network monitor</h1>
+          <div class="workspace-status">
+            <span id="connection" class="badge">Connecting</span>
+            <button id="operator" hidden><i data-icon="lock-keyhole"></i>Unlock controls</button>
+            <span id="access-status" hidden><i data-icon="unlock-keyhole"></i>Controls unlocked</span>
           </div>
-          <span id="connection" class="badge">Connecting</span>
-        </div>
+        </header>
         <div id="problem" role="status" hidden></div>
         <section id="monitor">
           <div class="overview">
@@ -123,29 +115,31 @@
             </dl>
           </section>
           <div class="tools">
-            <div class="segments" aria-label="Display mode">
+            <div class="segments" role="group" aria-label="Display mode">
               <button data-view="mixed" aria-pressed="true">
                 <i data-icon="layers"></i>Mixed</button
-              ><button data-view="devices">
+              ><button data-view="devices" aria-pressed="false">
                 <i data-icon="cpu"></i>Devices</button
-              ><button data-view="trace">
+              ><button data-view="trace" aria-pressed="false">
                 <i data-icon="terminal"></i>Trace
               </button>
             </div>
+            <select id="trace-bus" aria-label="Filter trace by bus" hidden></select>
             <div class="right">
               <label class="search"
                 ><i data-icon="search"></i
                 ><input
                   id="search"
                   type="search"
-                  placeholder="Filter traffic"
+                  placeholder="Filter devices and traffic"
                   aria-label="Filter devices and traffic"
               /></label>
               <button
                 class="icon"
                 id="pause"
-                title="Pause display"
-                aria-label="Pause display"
+                title="Pause monitor display"
+                aria-label="Pause monitor display"
+                aria-pressed="false"
               >
                 <i data-icon="pause"></i>
               </button>
@@ -159,10 +153,14 @@
               </button>
             </div>
           </div>
+          <div id="monitor-filters" hidden>
+            <span id="filter-summary"></span>
+            <button type="button" id="clear-filters"><i data-icon="x"></i>Clear filters</button>
+          </div>
           <div class="panes" id="panes" data-view="mixed">
             <section class="trace-pane">
               <div class="section-head">
-                <h2><span class="live-dot"></span>Live trace</h2>
+                <h2><span class="live-dot"></span><span id="trace-title">Live trace</span></h2>
                 <div
                   class="trace-tabs panel-tabs"
                   role="tablist"
@@ -226,8 +224,8 @@
                       ><span class="unused-key">Reserved</span>
                     </div>
                     <div class="flow" aria-label="Live gateway activity"></div>
-                    <button type="button" class="follow" disabled>
-                      Following live
+                    <button type="button" class="follow icon" title="Jump to newest" aria-label="Jump to newest" disabled>
+                      <img class="icon-image" src="/static/icons/chevron-right.svg" alt="" />
                     </button>
                   </div>
                   <div
@@ -292,10 +290,7 @@
               <option value="">All layers</option><option value="tn4">tN4 bus</option><option value="trpc">tRPC</option>
               <option value="host">Host</option><option value="tpck">TPCK</option><option value="error">Diagnostics</option><option value="system">System</option>
             </select></label>
-            <label>Decode status<select name="quality" aria-label="Captured decode status">
-              <option value="">All statuses</option><option value="good">Decoded</option><option value="partial">Partial</option>
-              <option value="error">Invalid</option><option value="info">Informational</option>
-            </select></label>
+            <label>Decode status<select name="quality" aria-label="Captured decode status"></select></label>
             <label>Bus<select name="port"><option value="">All buses</option></select></label>
             <label>From<input type="datetime-local" name="start_at" /></label>
             <label>Until<input type="datetime-local" name="end_at" /></label>
@@ -319,7 +314,7 @@
           <div class="section-head"><h2>Gateway status</h2></div>
           <dl class="facts" id="facts"></dl>
           <div id="traffic-totals"></div>
-          <form id="monitor-config" class="work-form">
+          <form id="monitor-config" class="work-form" data-live-only>
             <h2>Capture configuration</h2>
             <div class="formrow">
               <label
@@ -348,7 +343,7 @@
             class="counter-groups"
             aria-label="Counters by source"
           ></div>
-          <form id="read-error" class="work-form">
+          <form id="read-error" class="work-form" data-live-only>
             <h2>Read a counter</h2>
             <div class="formrow">
               <label>Source<select name="source"></select></label
@@ -425,8 +420,8 @@
               >Connection
               <select id="client-select" aria-label="Trace connection"></select
             ></label>
-            <button type="button" class="follow" id="client-follow" disabled>
-              Following live
+            <button type="button" class="follow icon" id="client-follow" title="Jump to newest" aria-label="Jump to newest" disabled>
+              <i data-icon="chevron-right"></i>
             </button>
           </div>
           <p class="meta" id="client-trace-status" role="status"></p>
@@ -454,18 +449,19 @@
           </div>
         </section>
         <section id="operations" hidden>
-          <div class="op-tabs panel-tabs">
+          <div class="op-tabs panel-tabs" role="group" aria-label="Operation type">
             <button data-operation="climate" aria-pressed="true">
-              Thermostat</button
-            ><button data-operation="trpc">tRPC</button
-            ><button data-operation="raw">Raw Send</button
-            ><button data-operation="catalog">Client tools</button>
+              Device controls</button
+            ><button data-operation="trpc" aria-pressed="false">tRPC</button
+            ><button data-operation="raw" aria-pressed="false">Raw send</button
+            ><button data-operation="catalog" aria-pressed="false">Client tools</button>
           </div>
-          <section id="climate" class="work-form">
-            <h2>Thermostat controls</h2>
-            <label>Device<select id="climate-device"></select></label>
-            <div id="climate-settings"></div>
-          </section>
+          <form id="climate" class="work-form">
+            <div class="formrow">
+              <label>Gateway device<select id="climate-device" disabled></select></label>
+              <button id="open-controls" disabled><i data-icon="sliders-horizontal"></i>Open device controls</button>
+            </div>
+          </form>
           <form id="trpc" class="work-form" hidden>
             <h2>tRPC transaction</h2>
             <div class="formrow">
@@ -521,7 +517,7 @@
         ><span id="sequence">Sequence 0</span>
       </footer>
     </main>
-    <dialog id="detail">
+    <dialog id="detail" aria-labelledby="detail-title">
       <div class="section-head">
         <h2 id="detail-title">Details</h2>
         <button class="icon" data-close aria-label="Close details">
@@ -530,9 +526,9 @@
       </div>
       <div id="detail-body"></div>
     </dialog>
-    <dialog id="auth">
+    <dialog id="auth" aria-labelledby="auth-title">
       <div class="section-head">
-        <h2>Operator access</h2>
+        <h2 id="auth-title">Operator access</h2>
         <button class="icon" data-close aria-label="Close">
           <i data-icon="x"></i>
         </button>
@@ -551,12 +547,9 @@
         <p id="auth-error" role="status"></p>
       </form>
     </dialog>
-    <dialog id="confirm">
+    <dialog id="confirm" aria-labelledby="confirm-title">
       <div class="section-head">
-        <h2>Confirm operation</h2>
-        <button class="icon" data-close aria-label="Cancel">
-          <i data-icon="x"></i>
-        </button>
+        <h2 id="confirm-title">Confirm operation</h2>
       </div>
       <div id="review"></div>
       <div class="commands">

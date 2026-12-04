@@ -107,25 +107,19 @@ export function verdict(e) {
     e.quality || (["system", "operator"].includes(e.layer) ? "info" : "partial")
   );
 }
+const qualityNames = {good: "Decoded", partial: "Partial", error: "Invalid", info: "Informational"};
+export function qualityLabel(value) { return qualityNames[value] || "Unknown"; }
 export function qualityFilter(select, changed) {
-  for (const [value, name] of Object.entries({
-    "": "All statuses", good: "Decoded", partial: "Unmapped / partial",
-    error: "Invalid", info: "Informational",
-  })) select.add(new Option(name, value));
-  select.addEventListener("change", changed);
+  select.replaceChildren(new Option("All statuses", ""),
+    ...Object.entries(qualityNames).map(([value, name]) => new Option(name, value)));
+  if (changed) select.addEventListener("change", changed);
   return select;
 }
 export function badge(e) {
   const grade = verdict(e);
-  const value =
-    {
-      good: "✓ Decoded",
-      partial: "? Partial",
-      error: "× Invalid",
-      info: "Info",
-    }[grade] || "? Partial";
+  const value = ({good: "✓ ", partial: "? ", error: "× "}[grade] || "") + qualityLabel(grade);
   const flag = make("span", "verdict " + grade, value);
-  flag.title = e.reason || grade;
+  flag.title = e.reason || qualityLabel(grade);
   return flag;
 }
 export function packet(e, inspect = false) {

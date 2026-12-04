@@ -82,7 +82,7 @@ export class DeviceBlocks {
     const head = make("div", "block-head");
     this.count = make("small", "meta");
     const title = make("div", "block-heading");
-    title.append(make("h3", "", "Native blocks"), this.count);
+    title.append(make("h3", "", "tN4 blocks"), this.count);
     this.button = make("button", "block-refresh", "Refresh blocks");
     this.button.type = "button";
     const icon = make("img", "icon-image");

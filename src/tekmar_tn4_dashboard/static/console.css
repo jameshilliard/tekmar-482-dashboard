@@ -191,6 +191,8 @@
 .setting-review h3 { margin: 0; }
 .setting-review strong { font: 650 1.2rem/1.3 var(--mono); }
 .setting-review small { color: var(--muted); }
+.setting-result { flex-basis: 100%; color: var(--muted); overflow-wrap: anywhere; }
+.setting-result:empty { display: none; }
 .thermostat-controls .work-form select { min-width: 0; max-width: 100%; }
 @media (max-width: 54rem) {
   #detail .device-intro.thermostat-head { grid-template-areas: "art identity filter" "art controls controls"; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 6px 10px; }
@@ -415,9 +417,9 @@ dialog .work-form button {
 }
 .follow {
   margin-inline-start: auto;
-  font-size: 0.8rem;
-  min-width: 7.5rem;
 }
+.follow img { transform: rotate(-90deg); }
+.follow:disabled { visibility: hidden; }
 .follow:not(:disabled) {
   background: #acfff0;
   color: #003e35;
@@ -476,12 +478,10 @@ dialog .work-form button {
   padding: 1px;
   border: none;
 }
+body[data-layout="trace"] #monitor > :is(.overview, .section-head, .ports, #alert-inputs) {
+  display: none;
+}
 @media (min-width: 821px) {
-  body[data-layout="trace"] #monitor > .overview,
-  body[data-layout="trace"] #monitor > .section-head,
-  body[data-layout="trace"] #monitor > .ports {
-    display: none;
-  }
   body[data-layout="trace"] .trace-scroll {
     height: 70vh;
   }
@@ -1293,7 +1293,7 @@ dialog .work-form button {
   #trace-tn4 th { position: static; }
   #trace-tn4 tr {
     display: grid;
-    grid-template-columns: 4.5rem 8.75rem minmax(0, 1fr) 7rem 5.75rem;
+    grid-template-columns: 4.5rem clamp(7.5rem, 34vw, 8.75rem) minmax(0, 1fr) 7rem 5.75rem;
     grid-template-areas: "io endpoint payload record framing" "stamp message payload record framing";
     grid-template-rows: auto 1fr;
   }

@@ -102,21 +102,18 @@ def check_boards(page: Page, url: str, screenshots: Path | None) -> None:
         }
         for i, quality in enumerate(("good", "partial", "error"), 2)
     ]
-    sockets[0].send(
-        json.dumps(
-            {
-                "type": "delta",
-                "events": events,
-                "seq": 4,
-                "ports": [],
-                "status": {"connection": "online"},
-                "peers": [],
-                "devices": [],
-                "counters": [],
-                "device_details": {},
-            }
-        )
-    )
+    delta = {
+        "type": "delta",
+        "events": events,
+        "seq": 4,
+        "ports": [{"port": 1, "rx": 3, "tx": 0, "activity": [3]}],
+        "status": {"connection": "online"},
+        "peers": [],
+        "devices": [],
+        "counters": [],
+        "device_details": {},
+    }
+    sockets[0].send(json.dumps(delta))
     rows = page.locator("#trace-tn4 tbody tr[data-seq]")
     expect(rows).to_have_count(3)
     check_trace_layout(page)
@@ -136,8 +133,52 @@ def check_boards(page: Page, url: str, screenshots: Path | None) -> None:
         page.screenshot(
             path=screenshots / f"trace-filter-{page.viewport_size['width']}.png"
         )
-    page.locator("#quality-filter").select_option("")
+    page.locator("#ports [data-port='1']").click()
+    page.locator('button[data-view="trace"]').click()
+    expect(page.get_by_label("Filter trace by bus")).to_have_value("1")
+    expect(page.locator("#filter-summary")).to_have_text("2 active filters")
+    page.get_by_role("button", name="Clear filters").click()
     expect(rows).to_have_count(3)
+    expect(page.locator("#search")).to_be_focused()
+    page.get_by_label("Filter trace by bus").select_option("1")
+    page.get_by_role("tab", name="tRPC").click()
+    expect(page.get_by_label("Filter trace by bus")).to_be_hidden()
+    page.get_by_role("tab", name="tN4", exact=True).click()
+    expect(page.get_by_label("Filter trace by bus")).to_have_value("1")
+    page.get_by_label("Filter trace by bus").select_option("")
+    nav = page.get_by_role("navigation", name="Workspace")
+    assert nav.locator("button:visible").evaluate_all(
+        "bs => bs.every(b => parseFloat(getComputedStyle(b).fontSize) > 10 && b.scrollWidth <= b.clientWidth + 1)"
+    )
+    page.locator("#pause").click()
+    sockets[0].send(
+        json.dumps(
+            {
+                **delta,
+                "seq": 5,
+                "events": [{**events[0], "seq": 5}],
+                "status": {"connection": "offline"},
+            }
+        )
+    )
+    expect(page.locator("#connection")).to_have_text("Gateway offline")
+    expect(page.locator("#trace-title")).to_have_text("Paused trace")
+    expect(rows).to_have_count(3)
+    nav.get_by_role("button", name="Clients", exact=True).click()
+    sockets[0].send(
+        json.dumps({**delta, "seq": 6, "events": [], "clients": {"total": 3}})
+    )
+    expect(page.locator("#client-total")).to_have_text("3")
+    expect(page.locator("#ws-status")).to_have_text("WebSocket connected")
+    nav.get_by_role("button", name="Monitor", exact=True).click()
+    expect(rows).to_have_count(3)
+    page.get_by_role("button", name="Resume monitor display").click()
+    expect(rows).to_have_count(4)
+    page.locator('button[data-view="devices"]').click()
+    expect(
+        page.get_by_role("searchbox", name="Filter devices", exact=True)
+    ).to_be_visible()
+    expect(page.locator("#export")).to_be_hidden()
     assert not failures, failures
 
 
@@ -324,7 +365,7 @@ def check(page: Page, url: str, screenshots: Path | None) -> None:
         route = modal.locator("tbody tr[tabindex]").first
         expect(route).to_be_visible()
         route.press("Enter")
-        modal.get_by_role("heading", name="Native blocks").wait_for()
+        modal.get_by_role("heading", name="tN4 blocks").wait_for()
         modal.get_by_role("button", name="Close details").click()
     assert not page.locator("#device-cards .parameters").count()
     page.locator('[data-device="gateway"] .instrument').click()

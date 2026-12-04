@@ -59,8 +59,7 @@ const state = {
 let catalog = { commands: [], methods: [], reasons: [], vendor: false },
   portFilter = null,
   view = "mixed",
-  page = "monitor",
-  filterPeer = null;
+  page = "monitor";
 let paused = false,
   shown = state,
   key = "",
@@ -100,6 +99,9 @@ const rows = (body, data, empty, width, cells, click) => {
   body.replaceChildren(out);
 };
 const viewfinder = new Viewfinder();
+function defaultPage() {
+  return catalog.live !== false ? "monitor" : catalog.archive ? "viewfinder" : "diagnostics";
+}
 function setPage(which) {
   if (which === "viewfinder") {
     if (!Viewfinder.linked()) history.replaceState(null, "", "#viewfinder/history");
@@ -117,22 +119,22 @@ function setPage(which) {
   for (const id of ["monitor", "operations", "diagnostics", "clients", "viewfinder"])
     $("#" + id).hidden = id !== which;
   syncTrafficPanels();
-  $$("[data-page]").forEach((b) =>
-    b.classList.toggle("selected", b.dataset.page === which),
-  );
-  $("#title").textContent = $("#crumb").textContent = {
-    monitor: "Network monitor",
-    viewfinder: "Viewfinder",
-    diagnostics: "Diagnostics",
-    clients: "Clients",
-    operations: "Operations",
-  }[which];
+  for (const b of $$("[data-page]")) {
+    if (b.dataset.page === which) {
+      b.setAttribute("aria-current", "page");
+      $("#title").textContent = b.dataset.title || b.textContent.trim();
+    } else b.removeAttribute("aria-current");
+  }
   render();
 }
 function setView(v) {
   view = v;
   $("#panes").dataset.view = v;
   document.body.dataset.layout = v;
+  const search = $("#search");
+  search.placeholder = v === "mixed" ? "Filter devices and traffic" : v === "devices" ? "Filter devices" : "Filter traffic";
+  search.setAttribute("aria-label", search.placeholder);
+  $("#export").hidden = v === "devices";
   $$("[data-view]")
     .filter((b) => b.tagName === "BUTTON")
     .forEach((b) =>
@@ -151,7 +153,7 @@ function selectOperation(op) {
 $$("[data-page]").forEach((b) => (b.onclick = () => setPage(b.dataset.page)));
 window.addEventListener("hashchange", () => {
   if (Viewfinder.linked()) setPage("viewfinder");
-  else if (page === "viewfinder") setPage("monitor");
+  else if (page === "viewfinder") setPage(defaultPage());
 });
 $$("button[data-view]").forEach(
   (b) => (b.onclick = () => setView(b.dataset.view)),
@@ -163,10 +165,6 @@ const match = (item, f, scoped = true) => {
   return (
     (!scoped || portFilter === null || item.port === portFilter ||
       item.ports?.includes(portFilter)) &&
-    (!scoped ||
-      !filterPeer ||
-      item.key === filterPeer ||
-      item.peer === filterPeer) &&
     (!f || JSON.stringify(item).toLowerCase().includes(f))
   );
 };
@@ -177,6 +175,58 @@ function displayedEvents() {
   );
 }
 const traceTabs = new TraceTabs($(".trace-pane"), eventDetails, render);
+function resetMonitorFilters() {
+  portFilter = null;
+  $("#search").value = "";
+  traceTabs.devices.set("", false);
+  traceTabs.quality.value = "";
+}
+$("#clear-filters").onclick = () => {
+  resetMonitorFilters();
+  render();
+  $("#search").focus();
+};
+function traceShortcut(key, protocol) {
+  const button = btn("", () => {
+    $("#detail").close();
+    resetMonitorFilters();
+    traceTabs.inventory(shown.devices, shown.peers);
+    traceTabs.devices.set(key, false);
+    traceTabs.select(protocol);
+    if (page !== "monitor") setPage("monitor");
+    setView("trace");
+    $("#endpoint-filter").focus();
+  });
+  button.className = "icon device-filter";
+  button.title = button.ariaLabel = "Show in trace";
+  button.append(icon("activity"));
+  return button;
+}
+$("#trace-bus").onchange = (e) => {
+  portFilter = e.target.value === "" ? null : Number(e.target.value);
+  render();
+};
+function renderMonitorFilters() {
+  const bus = $("#trace-bus"), tn4 = traceTabs.active === "tn4";
+  bus.hidden = view !== "trace" || !tn4 || !shown.ports.length;
+  if (!bus.hidden) {
+    const ports = shown.ports.map(p => [p.port, busLabel(p.port, shown.status.model)]);
+    const signature = JSON.stringify(ports);
+    if (bus.dataset.ports !== signature) {
+      choose(bus, [["", "All buses"], ...ports]);
+      bus.dataset.ports = signature;
+    }
+    bus.value = portFilter ?? "";
+  }
+  const trace = view !== "devices";
+  const count = [
+    portFilter !== null && (view !== "trace" || tn4), $("#search").value.trim(),
+    trace && traceTabs.quality.value, trace && traceTabs.devices.select.value,
+  ].filter(Boolean).length;
+  $("#monitor-filters").hidden = !count;
+  const scope = portFilter !== null && view === "mixed" && !tn4 ? " · Bus filter applies to devices" : "";
+  $("#filter-summary").textContent = count + (count === 1 ? " active filter" : " active filters") + scope;
+}
 const clientInspector = new ClientInspector((e, id, context) =>
   openDetail(e.name, [
     el(
@@ -223,8 +273,8 @@ function spark(canvas, activity) {
   c.lineWidth = 1.6;
   c.stroke();
 }
-function busLabel(port) {
-  return port === 0 && state.status.model === 485 ? "Boiler (0)" : "Bus " + port;
+function busLabel(port, model = state.status.model) {
+  return port === 0 && model === 485 ? "Boiler (0)" : "Bus " + port;
 }
 function renderAlertInputs(st) {
   const panel = $("#alert-inputs");
@@ -242,7 +292,7 @@ function renderAlertInputs(st) {
     }
   });
 }
-function render() {
+function render({skipMonitor = false} = {}) {
   if (!paused) shown = state;
   configurePortControls(state.ports.map((p) => p.port));
   const st = state.status;
@@ -263,31 +313,20 @@ function render() {
   $("#connection").textContent = connected
     ? st.connection === "online"
       ? "Gateway online"
-      : tidy(st.connection || "connecting")
+      : st.connection === "archive_only" ? "Archive only"
+      : st.connection === "offline" ? "Gateway offline" : tidy(st.connection || "connecting")
     : "Disconnected";
-  $("#connection").classList.toggle(
-    "online",
-    connected && st.connection === "online",
-  );
-  $("#ws-dot").classList.toggle("off", !connected || paused);
-  $("#ws-status").textContent = !connected
-    ? "WebSocket disconnected"
-    : paused
-      ? "Display paused"
-      : "WebSocket connected";
-  $("#sequence").textContent = "Sequence " + number(shown.seq);
+  const online = connected && st.connection === "online";
+  $("#connection").classList.toggle("online", online);
+  $("#trace-title").textContent = paused ? "Paused trace" : online ? "Live trace" : "Trace";
+  $(".trace-pane .live-dot").classList.toggle("off", paused || !online);
+  $("#ws-dot").classList.toggle("off", !connected);
+  $("#ws-status").textContent = connected ? "WebSocket connected" : "WebSocket disconnected";
+  $("#sequence").textContent = "Sequence " + number(state.seq);
   $("#transport").textContent =
     (st.transport ?? "Waiting") + " / " + (st.baudrate ?? "—");
-  $("#problem").hidden = !st.problem && !filterPeer;
-  if (st.problem) $("#problem").textContent = st.problem;
-  else if (filterPeer)
-    $("#problem").replaceChildren(
-      document.createTextNode("Source " + filterPeer + "  "),
-      btn("Clear filter", () => {
-        filterPeer = null;
-        render();
-      }),
-    );
+  $("#problem").hidden = !st.problem;
+  $("#problem").textContent = st.problem || "";
   if (page === "diagnostics") {
     renderDiagnostics();
     return;
@@ -300,37 +339,13 @@ function render() {
     if (catalog.modes) climateDevices();
     return;
   }
-  if (page !== "monitor") return;
+  if (page !== "monitor" || skipMonitor) return;
+  if (portFilter !== null && !shown.ports.some(p => p.port === portFilter)) portFilter = null;
   $("#devices-n").textContent = number(shown.peers.length);
   $("#rx-n").textContent = number(shown.ports.reduce((s, p) => s + p.rx, 0));
   $("#tx-n").textContent = number(shown.ports.reduce((s, p) => s + p.tx, 0));
-  $("#gateway-mode").textContent = st.mode || "—";
-  for (const button of $$("#ports [data-port]")) {
-    if (!shown.ports.some((p) => p.port === Number(button.dataset.port))) button.remove();
-  }
-  for (const p of shown.ports) {
-    let b = $('#ports [data-port="' + p.port + '"]');
-    if (!b) {
-      b = el("button", null, "port");
-      b.type = "button";
-      b.dataset.port = p.port;
-      b.title = "Filter bus " + p.port;
-      const head = el("div", null, "port-head");
-      head.append(el("span"), el("span", "", "state"));
-      b.append(head, el("canvas"));
-      $("#ports").append(b);
-      b.onclick = () => {
-        portFilter = portFilter === p.port ? null : p.port;
-        filterPeer = null;
-        render();
-      };
-    }
-    $(".port-head span", b).textContent = busLabel(p.port);
-    b.setAttribute("aria-pressed", String(portFilter === p.port));
-    b.classList.toggle("active-filter", portFilter === p.port);
-    $(".state", b).textContent = p.activity.some(Boolean) ? "Active" : "Quiet";
-    spark($("canvas", b), p.activity);
-  }
+  $("#gateway-mode").textContent = shown.status.mode || "—";
+  if (view !== "trace") renderBusCharts();
   if (view !== "devices") {
     traceTabs.inventory(shown.devices, shown.peers);
     if (
@@ -342,13 +357,14 @@ function render() {
     traceTabs.update(
       displayedEvents(),
       JSON.stringify([
-        traceTabs.active === "tn4" ? [portFilter, filterPeer] : null,
+        traceTabs.active === "tn4" ? portFilter : null,
         $("#search").value,
         traceTabs.devices.select.value,
         traceTabs.quality.value,
       ]),
     );
   }
+  renderMonitorFilters();
   if (view === "trace") return;
   const search = $("#search").value.trim().toLowerCase();
   const peers = shown.peers
@@ -361,12 +377,12 @@ function render() {
         a.subnet - b.subnet ||
         a.node - b.node,
     );
-  showCards(peers);
+  showCards(peers, search);
   $("#peer-count").textContent = number(peers.length) + " sources";
   rows(
     $("#peers"),
     peers,
-    "Waiting for matching native sources",
+    "No matching sources",
     4,
     (p) => {
       const source = el(
@@ -398,17 +414,36 @@ function render() {
     peerDetails,
   );
 }
+function renderBusCharts() {
+  for (const button of $$("#ports [data-port]")) {
+    if (!shown.ports.some((p) => p.port === Number(button.dataset.port))) button.remove();
+  }
+  for (const p of shown.ports) {
+    let b = $('#ports [data-port="' + p.port + '"]');
+    if (!b) {
+      b = el("button", null, "port");
+      b.type = "button";
+      b.dataset.port = p.port;
+      b.title = "Filter bus " + p.port;
+      const head = el("div", null, "port-head");
+      head.append(el("span"), el("span", "", "state"));
+      b.append(head, el("canvas"));
+      $("#ports").append(b);
+      b.onclick = () => {
+        portFilter = portFilter === p.port ? null : p.port;
+        render();
+      };
+    }
+    $(".port-head span", b).textContent = busLabel(p.port, shown.status.model);
+    b.setAttribute("aria-pressed", String(portFilter === p.port));
+    b.classList.toggle("active-filter", portFilter === p.port);
+    $(".state", b).textContent = p.activity.some(Boolean) ? "Active" : "Quiet";
+    spark($("canvas", b), p.activity);
+  }
+}
 const deviceViews = new Map();
-function showCards(peers) {
-  const devices = (shown.devices || []).filter(
-    (d) =>
-      (!filterPeer || peers.some((p) => p.address === d.address)) &&
-      (portFilter === null || portFilter === d.port) &&
-      (!$("#search").value ||
-        JSON.stringify(d)
-          .toLowerCase()
-          .includes($("#search").value.toLowerCase())),
-  );
+function showCards(peers, search) {
+  const devices = shown.devices.filter(d => match(d, search));
   const box = $("#device-cards"),
     present = new Set();
   function append(d, summary, open) {
@@ -433,7 +468,7 @@ function showCards(peers) {
     if (!old) box.append(node);
     deviceViews.set(d.key, { node, sig });
   }
-  if (portFilter === null && !filterPeer && !$("#search").value) {
+  if (portFilter === null && !search) {
     const status = shown.status;
     append(
       { key: "gateway", model: status.model, family: "gateway" },
@@ -596,18 +631,18 @@ function configurationViews(d, native, view) {
     } else if (native.length) {
       config.append(...native.map(peer => blockSection(peer, null, screens.get(peer.key))));
     } else {
-      config.append(el("p", "No native route observed for this thermostat.", "meta"));
+      config.append(el("p", "No tN4 route observed for this thermostat.", "meta"));
       if (d.model_blocks?.length) {
         const list = new BlockList(slots => view.place(slots));
         list.show(d.model_blocks);
-        config.append(el("h3", "Native blocks · model candidates"), list.root);
+        config.append(el("h3", "tN4 blocks · model candidates"), list.root);
       }
     }
     config.append(view.root);
     return [["Configuration", [config]], pages, ["Device info", [view.details]]];
   }
   const blocks = native.map(peer => blockSection(peer, null, screens.get(peer.key)));
-  const editor = d.controls.length ? [settingForm(d)] : [];
+  const editor = d.controls.length ? [settingEditor(d, d.controls).form] : [];
   const gateway = el("section", null, "gateway-settings");
   const settings = d.settings || {};
   gateway.setAttribute("aria-label", "Gateway settings");
@@ -651,17 +686,7 @@ async function deviceDetails(address) {
       intro.append(controls.root);
       thermostat = new ThermostatSettings(d, catalog.thermostat_settings, controls, art.querySelector(".lcd"));
     }
-    const filter = btn("", () => {
-        $("#detail").close();
-        traceTabs.inventory(shown.devices, shown.peers);
-        traceTabs.devices.set(d.key, false);
-        traceTabs.select("trpc");
-        setView("trace");
-      });
-    filter.className = "icon device-filter";
-    filter.title = filter.ariaLabel = "Filter device trace";
-    filter.append(icon("activity"));
-    intro.append(filter);
+    intro.append(traceShortcut(d.key, "trpc"));
     const sections = deviceSections([
       ...configurationViews(d, native, thermostat),
       ["Traffic", native.map((p) => trafficPanel(p))],
@@ -740,9 +765,10 @@ function settingEditor(d, choices, inHeader = false) {
         ? !mode.value || mode.value === base
         : value == null || value === base;
   }
-  function reset() {
-    const s = setting.value,
-      tag = Object.keys(catalog.setbacks).find(k => catalog.setbacks[k] === Number(slot.value))?.toLowerCase();
+  function reported(record) {
+    const s = setting.value;
+    if (s === "mode") return record.settings?.mode_setting?.name?.toUpperCase();
+    const tag = Object.keys(catalog.setbacks).find(k => catalog.setbacks[k] === Number(slot.value))?.toLowerCase();
     const k = {
       heat: "heat_setpoints",
       cool: "cool_setpoints",
@@ -752,8 +778,12 @@ function settingEditor(d, choices, inHeader = false) {
       humidity_min: "humidity_setpoint_min",
       humidity_max: "humidity_setpoint_max",
     }[s];
-    const cell = d.settings?.[k],
+    const cell = record.settings?.[k],
       reading = s.startsWith("humidity") ? cell : cell?.[tag];
+    return reading?.celsius ?? reading?.percent ?? (typeof reading === "number" ? reading : null);
+  }
+  function reset() {
+    const s = setting.value;
     temperature = ["heat", "cool", "floor", "target"].includes(s);
     vl.hidden = s === "mode";
     ml.hidden = s !== "mode";
@@ -766,12 +796,9 @@ function settingEditor(d, choices, inHeader = false) {
       : s === "fan"
         ? d.fan_step || 1
         : 1;
-    value =
-      reading?.celsius ??
-      reading?.percent ??
-      (typeof reading === "number" ? reading : null);
-    base = s === "mode" ? d.settings?.mode_setting?.name?.toUpperCase() : value;
+    base = reported(d);
     if (s === "mode") mode.value = base || "";
+    else value = base;
     update();
   }
   function adjust(dir) {
@@ -792,12 +819,14 @@ function settingEditor(d, choices, inHeader = false) {
     apply.textContent = "Review";
     apply.ariaLabel = isMode ? "Review mode change" : "Review target change";
   }
-  form.append(fields, apply);
+  const status = el("small", null, "setting-result");
+  status.setAttribute("role", "status");
+  form.append(fields, apply, status);
   reset();
   form.onsubmit = (e) => {
     e.preventDefault();
     if (apply.disabled) return;
-    $("#detail").close();
+    const {key, owner} = d, baseline = base;
     review({
       name: "device-setting",
       apply: true,
@@ -807,6 +836,20 @@ function settingEditor(d, choices, inHeader = false) {
         owner: d.owner,
         setback: Number(slot.value),
         value: setting.value === "mode" ? mode.value : value,
+      },
+    }, {
+      valid: () => {
+        const current = state.device_details[key];
+        return form.isConnected && $("#detail").open && connected && state.status.connection === "online" &&
+          current && current.owner === owner && current.controls?.includes(setting.value) && reported(current) === baseline;
+      },
+      report: (result, error) => {
+        status.textContent = error || ["Gateway reply", result.service, result.method].filter(Boolean).join(" · ");
+        const current = state.device_details[key];
+        if (current && current.owner === owner && (!error || reported(current) !== baseline)) {
+          d = current;
+          reset();
+        }
       },
     });
   };
@@ -825,9 +868,6 @@ function settingEditor(d, choices, inHeader = false) {
       return true;
     },
   };
-}
-function settingForm(d) {
-  return settingEditor(d, d.controls).form;
 }
 function thermostatControls() {
   const root = el("section", null, "thermostat-controls");
@@ -858,27 +898,20 @@ $("#refresh-devices").onclick = () => runOperation({ name: "inventory-read" });
 function climateDevices() {
   const select = $("#climate-device"),
     ds = state.devices.filter((d) => d.controls?.length);
-  const sig = ds.map((d) => [d.key, d.owner]).join("|");
+  const sig = JSON.stringify(ds.map(d => [d.key, d.model, d.address]));
   if (select.dataset.items === sig) return;
   const old = select.value;
-  choose(
-    select,
-    ds.map((d) => [
-      d.key,
-      "tekmar " + (d.model || "device") + " · " + d.address,
-    ]),
-  );
+  choose(select, ds.length ? ds.map(d =>
+    [d.key, (d.model ? "tekmar " + d.model : "Device") + " · tHA " + d.address]
+  ) : [["", "No controllable devices"]]);
   if (ds.some((d) => d.key === old)) select.value = old;
+  select.disabled = $("#open-controls").disabled = !ds.length;
   select.dataset.items = sig;
-  select.onchange();
 }
-$("#climate-device").onchange = () => {
+$("#climate").onsubmit = (e) => {
+  e.preventDefault();
   const d = state.device_details[$("#climate-device").value];
-  $("#climate-settings").replaceChildren(
-    d
-      ? settingForm(d)
-      : el("p", "No controllable devices in this inventory.", "meta"),
-  );
+  if (d?.controls?.length) deviceDetails(d.address);
 };
 function openDetail(title, body) {
   $("#detail-title").textContent = title;
@@ -907,29 +940,19 @@ async function peerDetails(p) {
     if (!resp.ok) throw Error("Source is no longer on this connection");
     const record = await resp.json(),
       actions = el("div", null, "commands");
-    actions.append(
-      btn("Filter this source", () => {
-        filterPeer = p.key;
-        portFilter = null;
-        $("#detail").close();
-        traceTabs.select(p.node == null ? "trpc" : "tn4");
-        setView("mixed");
-      }),
-      btn("Device controls", () => {
+    actions.append(traceShortcut(p.key, p.node == null ? "trpc" : "tn4"));
+    const paths = inventoryPaths(state.devices, state.peers);
+    const device = state.devices.find(d => d.controls?.length &&
+      (d.key === p.key || paths.get(d.key)?.key === p.key));
+    if (device) actions.append(btn("Open device controls", () => deviceDetails(device.address)));
+    else if (p.node != null && catalog.commands.some(c => c.name === "read-device"))
+      actions.append(btn("Open block reader", () => {
         $("#detail").close();
         setPage("operations");
-        if (state.device_details["tha:" + p.address]?.controls?.length) {
-          selectOperation("climate");
-          climateDevices();
-          $("#climate-device").value = "tha:" + p.address;
-          $("#climate-device").onchange();
-        } else {
-          selectOperation("catalog");
-          $("#catalog").elements.command.value = "read-device";
-          commandHelp(p);
-        }
-      }),
-    );
+        selectOperation("catalog");
+        $("#catalog").elements.command.value = "read-device";
+        commandHelp(p);
+      }));
     const screens = record.display_pages && new DevicePages(record.display_pages, p, reviewPage);
     const full = p.node != null ? deviceSections([
       ["Blocks", [blockSection(p, null, screens)]],
@@ -1118,8 +1141,7 @@ function connect() {
       device_details: patch("device_details", m.devices),
     });
     updateBlockPanels();
-    if (!paused) render();
-    else renderAlertInputs(state.status);
+    render({skipMonitor: paused});
   };
   ws.onclose = () => {
     connected = false;
@@ -1133,9 +1155,10 @@ function connect() {
 $("#pause").onclick = () => {
   paused = !paused;
   if (paused) shown = structuredClone(state);
-  $("#pause").replaceChildren(icon(paused ? "play" : "pause"));
-  $("#pause").title = paused ? "Resume display" : "Pause display";
+  $("#pause").replaceChildren(icon(paused ? "play" : "pause"), ...(paused ? ["Paused"] : []));
+  $("#pause").title = paused ? "Resume monitor display" : "Pause monitor display";
   $("#pause").setAttribute("aria-label", $("#pause").title);
+  $("#pause").setAttribute("aria-pressed", String(paused));
   render();
 };
 $("#search").oninput = render;
@@ -1160,7 +1183,7 @@ $$("[data-close]").forEach(
 $("#operator").onclick = () => {
   if (key) {
     key = "";
-    $("#operator span").textContent = "Observer";
+    $("#operator").replaceChildren(icon("lock-keyhole"), "Unlock controls");
   } else $("#auth").showModal();
 };
 async function post(url, body, k = key) {
@@ -1189,7 +1212,7 @@ $("#auth-form").onsubmit = async (e) => {
     key = k;
     e.target.reset();
     $("#auth-error").textContent = "";
-    $("#operator span").textContent = "Operator";
+    $("#operator").replaceChildren(icon("unlock-keyhole"), "Lock controls");
     $("#auth").close();
   } catch (err) {
     $("#auth-error").textContent = err.message;
@@ -1365,7 +1388,6 @@ function configurePortControls(indices) {
   masks.dataset.ports = key;
   masks.replaceChildren();
   delete $("#monitor-config").dataset.settings;
-  if (!indices.includes(portFilter)) portFilter = null;
   const ports = indices.map((p) => [p, busLabel(p)]);
   for (const [name, title, options, checked] of [
     ["trace_ports", "Normal trace", ports, true],
@@ -1398,17 +1420,12 @@ async function init() {
     catalog = await res.json();
     if (Viewfinder.linked()) setPage("viewfinder");
     if (catalog.live === false) {
-      for (const el of $$("#operator, [data-page=operations], #monitor-config")) el.hidden = true;
-      if (!Viewfinder.linked()) setPage(catalog.archive ? "viewfinder" : "diagnostics");
+      for (const el of $$("[data-live-only]")) el.hidden = true;
+      if (!Viewfinder.linked()) setPage(defaultPage());
       return;
     }
-    if (!catalog.locked) {
-      $("#operator").replaceChildren(
-        icon("unlock-keyhole"),
-        el("span", "Controls unlocked"),
-      );
-      $("#operator").disabled = true;
-    }
+    $("#operator").hidden = !catalog.locked;
+    $("#access-status").hidden = catalog.locked;
     choose(
       $("#trpc select[name=method]"),
       catalog.methods.map((m) => [m, tidy(m)]),
@@ -1435,6 +1452,7 @@ async function init() {
       select.append(g);
     }
     commandHelp();
+    render();
   } catch (err) {
     showResult(err.message);
   }

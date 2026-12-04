@@ -28,7 +28,6 @@ export class TraceHistory {
     if (!this.held) {
       this.held = this.drawn || [];
       this.button.disabled = false;
-      this.button.textContent = "Jump to live";
     }
     if (
       this.limit < this.held.length &&
@@ -44,7 +43,6 @@ export class TraceHistory {
     this.limit = 120;
     this.scroller.scrollTop = 0;
     this.button.disabled = true;
-    this.button.textContent = "Following live";
     this.draw(this.events);
   }
 

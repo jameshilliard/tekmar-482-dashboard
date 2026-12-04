@@ -1,4 +1,4 @@
-import { badge, tracePath } from "./instruments.js";
+import { badge, qualityFilter, qualityLabel, tracePath } from "./instruments.js";
 import { wireDiagram } from "./wire.js";
 
 const $ = (id) => document.getElementById("vf-" + id);
@@ -52,6 +52,7 @@ export class Viewfinder {
     this.cursors = [null];
     this.chooseInitialLayer = true;
     $("refresh").onclick = () => this.reset();
+    qualityFilter($("filters").elements.quality);
     $("filters").onchange = () => {
       this.chooseInitialLayer = false;
       this.reset();
@@ -265,7 +266,7 @@ export class Viewfinder {
             : "0x" +
               captured.message_id.toString(16).toUpperCase().padStart(3, "0"),
           current.quality !== captured.quality
-            ? "At capture: " + captured.quality
+            ? "At capture: " + qualityLabel(captured.quality)
             : "",
         ]
           .filter(Boolean)

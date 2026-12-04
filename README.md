@@ -116,8 +116,13 @@ Extended Raw labels the gateway's own on-bus echo as TX. It is not a
 device reply and cannot create a peer or update its settings.
 Click an endpoint or use **End device** to filter by a source or explicit
 destination. A bus-wide broadcast is not attributed to individual devices.
-Open a thermostat icon to adjust its target or mode beside the thermostat
-diagram. Controls appear only when supported, and changes require review.
+**Show in trace** opens the appropriate protocol tab with just that device
+selected. **Clear filters** restores the unfiltered display; neither action
+changes what is recorded.
+
+Open a thermostat card or use **Operations → Device controls** to adjust its
+target or mode in the same device dialog. Controls appear only when supported.
+Canceling a review returns to the draft without sending it.
 **Gateway readings** shows measured room and floor temperatures, their current
 targets when available, humidity, demand and the active setback period.
 **Device info** holds advertised capabilities, metadata and raw values.
@@ -177,9 +182,11 @@ fully decoded and still show a notice that its weekday disagrees with its date.
 Known payload flags show their meaning alongside the bit position and binary
 value, including thermostat demand, supported slots and active schedule.
 Scroll into history to hold your place while capture continues, or select
-**Jump to live** to follow again.
+**Jump to newest** to return to the top. Pausing the monitor freezes its
+traffic and device overview; recording, gateway status, alert inputs and the
+other workspaces stay live.
 Use **Decode status** on the gateway or client trace to isolate decoded,
-unmapped/partially decoded, invalid, or informational records. It combines
+partial, invalid, or informational records. It combines
 with the other display filters and never changes what is captured.
 Host wire bytes are reconstructed from accepted TPCK frames; they are
 not a byte-for-byte recording of malformed UART traffic.

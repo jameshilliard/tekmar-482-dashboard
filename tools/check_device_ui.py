@@ -30,6 +30,9 @@ from tekmar_tn4 import (
     Tn4Message,
     Tn4Path,
     TrafficCounters,
+    TrpcMethod,
+    TrpcPacket,
+    TrpcService,
     TxResult,
     TxStatus,
 )
@@ -117,6 +120,15 @@ def main() -> None:
             gateway.traffic = counters
             address = path.tha_address(1)
             assert address is not None
+            serial_only = address + 12
+            for addr in (address, serial_only):
+                report = TrpcPacket.create(
+                    service=TrpcService.REPORT,
+                    method=TrpcMethod.CURRENT_TEMPERATURE,
+                    fields={"address": addr, "temp": 1500},
+                )
+                feed.stock_report(report)
+                trace._wire(report.to_packet(), False)
             # Known 530 with catalog candidates, extra observations and indexed reports.
             reports = [
                 Tn4Frame(1, 1, Tn4Message(0x2E7, path, bytes.fromhex(data)).to_bytes())
@@ -614,7 +626,15 @@ def main() -> None:
                     confirm.get_by_role(
                         "button", name="Cancel", exact=True
                     ).last.click()
-                    page.locator(f'[data-device="tha:{address}"] button').first.click()
+                    expect(modal).to_be_visible()
+                    expect(target.locator("output")).to_have_text("20.5 °C")
+                    # The fixture changed the reported target while this draft was open.
+                    target.get_by_role("button", name="Review target change").click()
+                    confirm.get_by_role("button", name="Confirm and run").click()
+                    expect(target.locator(".setting-result")).to_contain_text(
+                        "no longer current"
+                    )
+                    expect(target.locator("output")).to_have_text("21 °C")
                     mode_editor.get_by_label("Mode", exact=True).select_option("OFF")
                     mode_editor.get_by_role("button", name="Review mode change").click()
                     expect(confirm.locator(".setting-review")).to_contain_text("OFF")
@@ -622,6 +642,10 @@ def main() -> None:
                         "button", name="Cancel", exact=True
                     ).last.click()
                     write.assert_not_awaited()
+                    expect(mode_editor.get_by_label("Mode", exact=True)).to_have_value(
+                        "OFF"
+                    )
+                    modal.get_by_role("button", name="Close details").click()
 
                     page.locator(
                         f'[data-device="tha:{gateway_only}"] button'
@@ -631,14 +655,14 @@ def main() -> None:
                     )
                     expect(
                         modal.get_by_role(
-                            "heading", name="Native blocks · model candidates"
+                            "heading", name="tN4 blocks · model candidates"
                         )
                     ).to_be_visible()
                     expect(modal.locator(".block-entry .wire-byte")).to_have_count(0)
                     expect(
                         modal.get_by_role("region", name="Block 0x05", exact=True)
                     ).to_contain_text("68.0 °F")
-                    expect(modal).to_contain_text("No native route observed")
+                    expect(modal).to_contain_text("No tN4 route observed")
                     modal.get_by_role("button", name="Device pages", exact=True).click()
                     expect(guide).to_contain_text("No confirmed tN4 source")
                     expect(guide.locator('[data-observed="true"]')).to_have_count(0)
@@ -725,6 +749,67 @@ def main() -> None:
                         "button", name="Cancel", exact=True
                     ).last.click()
                     manager.return_value.write_thermostat_mode.assert_not_awaited()
+                    modal.get_by_role("button", name="Show in trace").click()
+                    expect(page.locator("#endpoint-filter")).to_have_value(peer_key)
+                    expect(page.locator("#tab-tn4")).to_have_attribute(
+                        "aria-selected", "true"
+                    )
+                    page.locator("#quality-filter").select_option("error")
+                    page.locator("#search").fill("conflicting filter")
+                    page.locator('[data-page="operations"]').click()
+                    page.locator("#climate-device").select_option(f"tha:{address}")
+                    page.get_by_role("button", name="Open device controls").click()
+                    expect(target.locator("output")).to_have_text("21 °C")
+                    modal.get_by_role("button", name="Show in trace").click()
+                    expect(page.locator("#endpoint-filter")).to_have_value(
+                        f"tha:{address}"
+                    )
+                    expect(page.locator("#tab-trpc")).to_have_attribute(
+                        "aria-selected", "true"
+                    )
+                    expect(page.locator('[data-page="monitor"]')).to_have_attribute(
+                        "aria-current", "page"
+                    )
+                    expect(page.locator("#search")).to_have_value("")
+                    expect(page.locator("#quality-filter")).to_have_value("")
+                    matches = page.locator("#trace-trpc tbody tr[data-seq]")
+                    expect(matches).to_have_count(1)
+                    expect(matches).to_contain_text(f"tHA {address}")
+                    page.get_by_role("button", name="Clear filters").click()
+                    expect(page.locator("#endpoint-filter")).to_have_value("")
+                    expect(matches).to_have_count(2)
+                    page.locator('button[data-view="devices"]').click()
+                    page.locator("#peers tr").filter(
+                        has_text=f"tHA {serial_only} · RS-232"
+                    ).click()
+                    expect(
+                        modal.get_by_role("button", name="Open device controls")
+                    ).to_have_count(0)
+                    modal.get_by_role("button", name="Show in trace").click()
+                    expect(matches).to_have_count(1)
+                    expect(matches).to_contain_text(f"tHA {serial_only}")
+                    write.assert_not_awaited()
+                    page.locator('[data-page="operations"]').click()
+                    page.get_by_role("button", name="Open device controls").click()
+                    mode_editor.get_by_label("Mode", exact=True).select_option("OFF")
+                    mode_editor.get_by_role("button", name="Review mode change").click()
+                    write.assert_not_awaited()
+                    write.return_value = {
+                        "service": "ResponseUpdate",
+                        "method": "ModeSetting",
+                    }
+                    confirm.get_by_role("button", name="Confirm and run").click()
+                    expect(mode_editor.locator(".setting-result")).to_contain_text(
+                        "ResponseUpdate · ModeSetting"
+                    )
+                    write.assert_awaited_once()
+                    values = write.await_args.args[1]
+                    assert (
+                        values["address"],
+                        values["owner"],
+                        values["setting"],
+                        values["value"],
+                    ) == (address, "sample-owner", "mode", "OFF")
                     assert not errors, errors
                     print(
                         f"{width}x{height}: inline settings, candidate rows, live updates, write review and route fallbacks passed"
