@@ -108,13 +108,13 @@ def describe_report(message: Tn4Message) -> Row:
     """Reuse unchanged payload diagrams when one field in the device list changes."""
     fields = message.decoded
     _, payload = tn4_spans(message, fields, expand_slot_mask=False)
-    quality, reason = tn4_quality(message, fields, payload)
+    assessment = tn4_quality(message, fields, payload)
     diagram = byte_diagram(message.payload, [payload])
     return {
         "payload_hex": diagram["wire_hex"],
         "layout": diagram["layout"],
-        "quality": quality,
-        "reason": reason,
+        "quality": assessment.quality.value,
+        "reason": assessment.reason,
     }
 
 

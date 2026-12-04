@@ -9,6 +9,7 @@ from unittest.mock import patch
 import aiosqlite
 from tekmar_tn4 import Packet
 from tekmar_tn4.protocol.packet import TYPE_NORMAL_TRACE, TYPE_TN4
+from tekmar_tn4.protocol.tpck import serialize
 
 from tekmar_tn4_dashboard.feed import Feed
 from tekmar_tn4_dashboard.frame_log import FrameLog, FrameRange, Row
@@ -353,6 +354,24 @@ class FrameLogTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["hex"], bytes.fromhex(wire).hex())
                 for key in ("fields", "reason", "layout", "endpoints", "wire_hex"):
                     self.assertEqual(result[key], live[key], key)
+
+    async def test_archived_485_clock_replays_calendar_notice_without_changing_capture(
+        self,
+    ) -> None:
+        packet = Packet(TYPE_TN4, bytes.fromhex("0002 02000000 71f00045 2a61e11c18"))
+        archived = {
+            "wire_hex": serialize(packet, literal_header=True).hex(),
+            "wire_format": "485",
+            "direction": "host_rx",
+            "field_port_count": 4,
+            "local_alerts": True,
+            "quality": "partial",
+        }
+        current = ReplayDecoder().replay(archived)
+        self.assertEqual(current["wire_hex"], archived["wire_hex"])
+        self.assertEqual(current["quality"], "good")
+        self.assertIn("weekday", current["notice"])
+        self.assertEqual(archived["quality"], "partial")
 
     async def test_historical_485_data_envelopes_remain_replayable(self) -> None:
         wire = "ca0c010002020000007d7041c28020a135"

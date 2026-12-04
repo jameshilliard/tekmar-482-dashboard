@@ -204,7 +204,12 @@ SIMPLE: dict[str, tuple[Field, ...]] = {
     "RealTimeClockReport": (
         "minute",
         flags("Clock", ("Weekday", 3), ("Hour", 5)),
-        flags("Date", ("Month index", 4), ("DST", 1), ("Reserved", 3)),
+        flags(
+            "Date",
+            ("Month index", 4, "month_raw"),
+            ("DST", 1, "dst_bit_raw"),
+            ("Padding", 3, "month_padding"),
+        ),
         "day_raw",
         "year_from_2000",
         "dst_mode",
@@ -227,7 +232,11 @@ SIMPLE: dict[str, tuple[Field, ...]] = {
     "SetpointEnableReport": (
         "group_id",
         flags(
-            "Enable", ("Requested", 1), ("Unmapped", 3), ("Actual", 1), ("Unmapped", 3)
+            "Enable",
+            ("Requested", 1, "requested_enable"),
+            ("Padding", 3, "requested_padding"),
+            ("Actual", 1, "actual_enable"),
+            ("Padding", 3, "actual_padding"),
         ),
     ),
     "ZoneSynchAdjustment": ("synch_cycle", "purging", "target_mode"),
@@ -385,6 +394,18 @@ def humidity_layout(observation: HumidityObservation) -> list[Field]:
 
 def payload_layout(message: Tn4Message, fields: Values) -> list[Field]:
     msg, raw = message.name, message.payload
+    if msg == "RealTimeClockReport" and fields.get("date_supported") == 0:
+        return [
+            *SIMPLE[msg][:2],
+            Annotation(
+                "Calendar date not supplied (0xFF)",
+                1,
+                ("date_supported", "month_raw", "dst_bit_raw", "month_padding"),
+            ),
+            "day_raw",
+            "year_from_2000",
+            "dst_mode",
+        ]
     if isinstance(message.observation, HumidityObservation):
         return humidity_layout(message.observation)
     if message.message_id == HUMIDITY_STATUS and isinstance(
@@ -631,7 +652,7 @@ def tn4_spans(
                     or (name == "Reserved" and value)
                 ):
                     bit["coverage"] = "unknown"
-                elif name == "Reserved":
+                elif name in {"Reserved", "Padding"}:
                     bit["coverage"] = "unused"
                 meaning = bit_meaning(name, field, value, width) if index >= 4 else None
                 if index >= 4 and key in fields:

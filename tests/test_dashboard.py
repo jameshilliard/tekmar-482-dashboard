@@ -346,9 +346,9 @@ class FeedTests(unittest.TestCase):
                 sum(s["size"] for g in (header, payload) for s in g["children"]),
                 len(frame.body),
             )
-            verdict, reason = tn4_quality(frame, fields, payload)
-            self.assertEqual(verdict, quality)
-            self.assertTrue(reason)
+            assessment = tn4_quality(frame, fields, payload)
+            self.assertEqual(assessment.quality, quality)
+            self.assertTrue(assessment.reason)
         packet = Packet(6, bytes.fromhex("023701000001003406"))
         spans = trpc_spans(packet, TrpcPacket.from_packet(packet))
         self.assertEqual(sum(s["size"] for s in spans), len(packet.data))

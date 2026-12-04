@@ -20,6 +20,7 @@ _SUMMARY = (
     "name",
     "quality",
     "reason",
+    "notice",
     "gateway_ms",
 )
 

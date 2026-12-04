@@ -65,7 +65,7 @@ class FrameRenderer:
         }:
             self.inventory.observed_device(key)
         header, payload = tn4_spans(frame, decoded)
-        quality, why = tn4_quality(frame, decoded, payload)
+        assessment = tn4_quality(frame, decoded, payload)
         if frame.rx_flags is not None:
             extended = packet.type == TYPE_TN4
             if extended and frame.rx_flags & RxFlag.LOCAL_ECHO:
@@ -105,6 +105,11 @@ class FrameRenderer:
             meta["notice"] = (
                 f"Device fault {frame.message.payload[0]:#04x}: {decoded.get('description', 'unidentified')}"
             )
+        if assessment.notice:
+            existing = meta.get("notice")
+            meta["notice"] = (
+                f"{existing}; {assessment.notice}" if existing else assessment.notice
+            )
         kind = "Normal trace" if packet.type == TYPE_NORMAL_TRACE else "Raw"
         self.feed.publish(
             "host" if direction == "host_tx" else "tn4",
@@ -118,8 +123,8 @@ class FrameRenderer:
             hex=frame.body.hex(),
             fields=decoded,
             endpoints=tn4_endpoints(frame, received=direction == "rx"),
-            quality=quality,
-            reason=why,
+            quality=assessment.quality.value,
+            reason=assessment.reason,
             **diagram(
                 packet,
                 group("Payload · " + kind, parts),
@@ -433,7 +438,7 @@ class ReplayDecoder(FrameRenderer):
         message = record.message
         fields = message.decoded
         header, payload = tn4_spans(message, fields)
-        quality, reason = tn4_quality(message, fields, payload)
+        assessment = tn4_quality(message, fields, payload)
         prefix = group(
             "485 UART record",
             [
@@ -455,8 +460,9 @@ class ReplayDecoder(FrameRenderer):
             "timestamp_ds": record.timestamp_ds,
             "hex": packet.data.hex(),
             "fields": fields,
-            "quality": quality,
-            "reason": reason,
+            "quality": assessment.quality.value,
+            "reason": assessment.reason,
+            "notice": assessment.notice,
             **diagram(
                 packet,
                 group("Payload · 485 UART", [prefix, header, payload]),

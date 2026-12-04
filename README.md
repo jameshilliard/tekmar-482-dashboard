@@ -154,6 +154,8 @@ for the full wire-order diagram with escaped bytes, offsets and bit ranges.
 Green marks decoded data;
 amber hatching marks the specific unresolved bits or bytes. Red means invalid
 data, not a correctly decoded device fault, which gets a separate notice.
+Documented padding stays visible even when nonzero. A clock report can be
+fully decoded and still show a notice that its weekday disagrees with its date.
 Known payload flags show their meaning alongside the bit position and binary
 value, including thermostat demand, supported slots and active schedule.
 Scroll into history to hold your place while capture continues, or select

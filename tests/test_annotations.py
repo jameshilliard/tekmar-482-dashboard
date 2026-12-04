@@ -13,7 +13,11 @@ from tekmar_tn4.management import BridgeMethod
 from tekmar_tn4_dashboard.endpoints import tn4_endpoints, trpc_endpoints
 from tekmar_tn4_dashboard.gateway import Gateway
 from tekmar_tn4_dashboard.tn4_layout import tn4_spans
-from tekmar_tn4_dashboard.trace_view import management_fields, tn4_quality
+from tekmar_tn4_dashboard.trace_view import (
+    embedded_frame,
+    management_fields,
+    tn4_quality,
+)
 from tekmar_tn4_dashboard.wire_layout import Span, diagram, field, group, opaque
 
 from .test_dashboard import ENDPOINT
@@ -34,12 +38,61 @@ class AnnotationTests(unittest.TestCase):
         ):
             with self.subTest(wire=wire):
                 frame, _ = annotated_native(message_id, bytes.fromhex(wire))
-                verdict, _ = tn4_quality(
+                assessment = tn4_quality(
                     frame,
                     {"unknown_label": "unsupported"},
                     {"unknown_notes": ["example"]},
                 )
-                self.assertEqual(verdict, quality)
+                self.assertEqual(assessment.quality, quality)
+
+    def test_documented_padding_is_visible_but_never_unmapped(self) -> None:
+        for ident, raw, index, ranges in (
+            (0x20F, "03 ff", 1, [(7, 5), (3, 1)]),
+            (0x31F, "2a 64 e1 1c 18", 2, [(7, 5)]),
+        ):
+            with self.subTest(ident=ident):
+                frame, payload = annotated_native(ident, bytes.fromhex(raw))
+                bits = payload["children"][index]["bits"]
+                pads = [b for b in bits if b["label"] == "Padding"]
+                self.assertEqual([(b["hi"], b["lo"]) for b in pads], ranges)
+                self.assertTrue(all(b["coverage"] == "unused" for b in pads))
+                self.assertNotIn("unknown_notes", payload)
+                self.assertEqual(
+                    tn4_quality(frame, frame.decoded, payload).quality, "good"
+                )
+
+    def test_clock_notice_coexists_with_link_notice_and_unmapped_extension(
+        self,
+    ) -> None:
+        gw = Gateway(ENDPOINT)
+        for tail, quality in (("", "good"), (" 35", "partial")):
+            with self.subTest(tail=tail):
+                frame, payload = annotated_native(
+                    0x31F, bytes.fromhex("2a 61 e1 1c 18 03" + tail)
+                )
+                packet = Packet(
+                    0xD0, bytes.fromhex("00 03 2a000000") + frame.body + b"\x03"
+                )
+                gw._wire(packet, False)
+                event = gw.feed.events[-1]
+                self.assertEqual(event["quality"], quality)
+                self.assertIn("interframe gap", event["notice"])
+                self.assertIn("weekday", event["notice"])
+                self.assertNotIn("local_datetime", event["fields"])
+                self.assertIn(
+                    "weekday", embedded_frame(3, frame.body)["notes"]["notice"]
+                )
+                if tail:
+                    self.assertEqual(payload["children"][-1]["coverage"], "unknown")
+
+    def test_clock_without_date_displays_the_whole_sentinel(self) -> None:
+        frame, payload = annotated_native(0x31F, bytes.fromhex("2a 61 ff ff ff"))
+        octet = payload["children"][2]
+        self.assertEqual(octet["label"], "Calendar date not supplied (0xFF)")
+        self.assertNotIn("bits", octet)
+        assessment = tn4_quality(frame, frame.decoded, payload)
+        self.assertEqual(assessment.quality, "good")
+        self.assertIsNone(assessment.notice)
 
     def test_extended_status_fields_map_to_their_wire_bytes(self) -> None:
         for msg, raw, widths, quality in (

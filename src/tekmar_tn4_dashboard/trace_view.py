@@ -21,7 +21,7 @@ from tekmar_tn4 import (
     TrpcService,
 )
 from tekmar_tn4.management import BridgeMethod
-from tekmar_tn4.protocol.tn4 import assess_observation
+from tekmar_tn4.protocol.tn4 import DecodeAssessment, DecodeQuality, assess_observation
 from tekmar_tn4.protocol.trpc import method_spec
 
 from .tn4_layout import tn4_spans
@@ -177,28 +177,33 @@ def management_fields(message: TrpcPacket) -> list[tuple[int, str]] | None:
 
 def tn4_quality(
     frame: Tn4Frame | Tn4Message, meaning: Values, payload: Span
-) -> tuple[str, str]:
+) -> DecodeAssessment:
     message = frame.message if isinstance(frame, Tn4Frame) else frame
     assessment = assess_observation(message.observation)
     if assessment is not None:
-        return assessment.quality.value, assessment.reason
+        return assessment
     if any(
         ("reserved" in k and v not in (0, "0", "0x00"))
         or any(tag in k for tag in ("extension_hex", "unknown", "opaque", "unresolved"))
         or (isinstance(v, str) and v.lower() in {"unknown", "ambiguous", "unsupported"})
         for k, v in meaning.items()
     ):
-        return "partial", "Frame valid; contains extension, reserved or unresolved data"
+        return DecodeAssessment(
+            DecodeQuality.PARTIAL,
+            "Frame valid; contains extension, reserved or unresolved data",
+        )
     if payload.get("unknown_notes") or any(
         p.get("coverage") == "unknown"
         or any(b.get("coverage") == "unknown" for b in p.get("bits", []))
         for p in payload.get("children", [])
     ):
-        return (
-            "partial",
+        return DecodeAssessment(
+            DecodeQuality.PARTIAL,
             "Frame valid; some payload bytes do not have a verified field mapping",
         )
-    return "good", "Valid frame and recognized payload"
+    return DecodeAssessment(
+        DecodeQuality.COMPLETE, "Valid frame and recognized payload"
+    )
 
 
 def trpc_quality(
@@ -268,6 +273,15 @@ def trpc_quality(
     return "partial", "Valid tRPC frame; payload not fully interpreted", notice
 
 
+def _annotate_assessment(item: Span, assessment: DecodeAssessment) -> None:
+    if assessment.quality is not DecodeQuality.COMPLETE:
+        item["coverage"] = (
+            "invalid" if assessment.quality is DecodeQuality.INVALID else "unknown"
+        )
+    if assessment.notice:
+        item.setdefault("notes", {})["notice"] = assessment.notice
+
+
 def embedded_frame(port: int, part: bytes) -> Span:
     try:
         frame = Tn4Frame(port, 0, part)
@@ -276,9 +290,7 @@ def embedded_frame(port: int, part: bytes) -> Span:
     meaning = frame.decoded
     header, payload = tn4_spans(frame, meaning)
     item = group("Native frame", [header, payload])
-    quality, _ = tn4_quality(frame, meaning, payload)
-    if quality != "good":
-        item["coverage"] = "invalid" if quality == "error" else "unknown"
+    _annotate_assessment(item, tn4_quality(frame, meaning, payload))
     return item
 
 
@@ -324,10 +336,9 @@ def announcement_spans(message: TrpcPacket) -> list[Span] | None:
     # The UART carries the announcement data, not a native frame header.
     meaning = frame.decoded
     _, payload = tn4_spans(frame, meaning)
-    quality, _ = tn4_quality(frame, meaning, payload)
-    if quality != "good":
-        annotated = payload if msg.payload else result[-1]
-        annotated["coverage"] = "invalid" if quality == "error" else "unknown"
+    _annotate_assessment(
+        payload if msg.payload else result[-1], tn4_quality(frame, meaning, payload)
+    )
     if msg.payload:
         result.append(payload)
     return result
