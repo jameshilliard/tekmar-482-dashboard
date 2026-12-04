@@ -46,6 +46,7 @@ from .device_blocks import (
     report_index,
     thermostat_model_blocks,
 )
+from .device_pages import display_pages
 from .feed import Feed
 from .frame_log import FrameLog
 from .frame_pins import FramePins
@@ -204,7 +205,8 @@ def create_app(
     async def peer(key: str) -> dict[str, Any]:
         if key not in feed.peers:
             raise HTTPException(404, "Source not observed on this connection")
-        return feed.peer_details(feed.peers[key])
+        record = feed.peer_details(feed.peers[key])
+        return {**record, "display_pages": display_pages(record.get("model"))}
 
     @app.get("/api/devices/{address}")
     async def device(address: int) -> dict[str, Any]:
@@ -222,6 +224,7 @@ def create_app(
         return {
             **row,
             "native_sources": sources,
+            "display_pages": display_pages(row.get("model")),
             "model_blocks": thermostat_model_blocks(row["model"])
             if not sources and row.get("family") == "thermostat" and row.get("model")
             else [],
@@ -234,6 +237,7 @@ def create_app(
         return {
             "blocks": report_index(feed, key),
             "version": peer.block_version,
+            "display_pages": display_pages(peer.model, peer),
         }
 
     @app.get("/api/peers/{key}/blocks/{block}")

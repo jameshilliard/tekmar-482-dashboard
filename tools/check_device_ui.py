@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import re
 import threading
 from functools import partial
 from pathlib import Path
@@ -277,7 +278,7 @@ def main() -> None:
                     page.locator(f'[data-device="tha:{address}"] button').first.click()
                     modal = page.locator("#detail")
                     expect(modal.locator(".device-switch button")).to_have_text(
-                        ["Configuration", "Device info", "Traffic"]
+                        ["Configuration", "Device pages", "Device info", "Traffic"]
                     )
                     config = modal.locator(".thermostat-config")
                     settings = config.locator(".thermostat-gateway")
@@ -322,6 +323,37 @@ def main() -> None:
                     expect(config.locator(".parameters")).to_have_count(0)
                     if args.screenshots:
                         page.screenshot(path=args.screenshots / f"controls-{width}.png")
+                    modal.get_by_role("button", name="Device pages", exact=True).click()
+                    guide = modal.get_by_role(
+                        "region", name="Device pages for tekmar 530"
+                    )
+                    heat = guide.get_by_role(
+                        "article", name="Set heat room", exact=True
+                    )
+                    expect(heat).to_contain_text("74.3 °F / 23.5 °C")
+                    expect(heat).to_contain_text("Unoccupied")
+                    expect(heat).not_to_contain_text("68.0")  # Not gateway telemetry.
+                    expect(
+                        guide.get_by_role("link", name="Manual p. 3")
+                    ).to_have_attribute("href", re.compile(r"/530-ul-06\.pdf#page=3$"))
+                    guide.get_by_role("button", name="Adjust", exact=True).click()
+                    expect(
+                        guide.get_by_role("heading", name="Adjust", exact=True)
+                    ).to_be_focused()
+                    assert guide.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+                    if args.screenshots:
+                        page.screenshot(
+                            path=args.screenshots / f"device-pages-{width}.png"
+                        )
+                    heat.get_by_role(
+                        "button", name="View tN4 block 0x05 for Set heat room"
+                    ).click()
+                    expect(
+                        config.get_by_role("heading", name="0x05", exact=True)
+                    ).to_be_focused()
+                    expect(
+                        modal.get_by_role("button", name="Configuration", exact=True)
+                    ).to_have_attribute("aria-pressed", "true")
                     modal.get_by_role("button", name="Device info", exact=True).click()
                     caps = modal.get_by_role("region", name="Capabilities")
                     expect(caps.get_by_role("listitem")).to_have_text(
@@ -519,7 +551,7 @@ def main() -> None:
                         f'[data-device="tha:{gateway_only}"] button'
                     ).first.click()
                     expect(modal.locator(".device-switch button")).to_have_text(
-                        ["Configuration", "Device info"]
+                        ["Configuration", "Device pages", "Device info"]
                     )
                     expect(
                         modal.get_by_role(
@@ -531,6 +563,12 @@ def main() -> None:
                         modal.get_by_role("region", name="Block 0x05", exact=True)
                     ).to_contain_text("68.0 °F")
                     expect(modal).to_contain_text("No native route observed")
+                    modal.get_by_role("button", name="Device pages", exact=True).click()
+                    expect(guide).to_contain_text("No confirmed tN4 source")
+                    expect(guide.locator('[data-observed="true"]')).to_have_count(0)
+                    modal.get_by_role(
+                        "button", name="Configuration", exact=True
+                    ).click()
                     expect(controls.locator("form")).to_have_count(0)
                     expect(instruments.get_by_role("meter")).to_have_count(0)
                     expect(room).to_contain_text("Not reported")
@@ -556,6 +594,7 @@ def main() -> None:
                         f'[data-device="tha:{ambiguous}"] button'
                     ).first.click()
                     expect(modal.locator(".block-inspector")).to_have_count(2)
+                    expect(modal.locator(".screen-guide")).to_have_count(2)
                     expect(
                         modal.locator(".block-list .block-entry").first
                     ).to_be_visible()

@@ -11,6 +11,7 @@ import {
 import { ClientInspector } from "./client-trace.js";
 import { wireDiagram } from "./wire.js";
 import { BlockList, DeviceBlocks } from "./device-blocks.js";
+import { DevicePages } from "./device-pages.js";
 import { ThermostatSettings } from "./thermostat-settings.js";
 import { periodName } from "./gateway-readings.js";
 import { Viewfinder } from "./viewfinder.js";
@@ -518,9 +519,9 @@ function placeRouteSettings(view) {
   const slots = matches.length === 1 && matches[0].key === view.route ? view.routeSlots : noBlockSlots;
   if (slots !== view.slots) view.place(slots);
 }
-function blockSection(peer, onRows) {
+function blockSection(peer, onRows, screens) {
   const panel = new DeviceBlocks(peer, (source, report) =>
-    runOperation({ name: "refresh-blocks", values: { peer: source } }, report), onRows);
+    runOperation({ name: "refresh-blocks", values: { peer: source } }, report), onRows, screens);
   blockPanels.add(panel);
   return panel.root;
 }
@@ -564,6 +565,7 @@ function deviceSections(groups) {
       syncTrafficPanels();
     });
     toggle.setAttribute("aria-pressed", String(!panels.length));
+    page.addEventListener("reveal-device-section", () => toggle.click());
     page.hidden = Boolean(panels.length);
     panels.push([toggle, page]);
     nav.append(toggle);
@@ -573,6 +575,13 @@ function deviceSections(groups) {
   return root;
 }
 function configurationViews(d, native, view) {
+  const screens = new Map();
+  if (d.display_pages) {
+    for (const p of native) if (p.model === d.model)
+      screens.set(p.key, new DevicePages(d.display_pages, p));
+    if (!screens.size) screens.set(null, new DevicePages(d.display_pages));
+  }
+  const pages = ["Device pages", [...screens.values()].map(screen => screen.root)];
   if (view) {
     const config = el("div", null, "thermostat-config");
     openThermostat = view;
@@ -583,9 +592,9 @@ function configurationViews(d, native, view) {
       config.append(blockSection(native[0], slots => {
         view.routeSlots = slots;
         placeRouteSettings(view);
-      }));
+      }, screens.get(view.route)));
     } else if (native.length) {
-      config.append(...native.map(peer => blockSection(peer)));
+      config.append(...native.map(peer => blockSection(peer, null, screens.get(peer.key))));
     } else {
       config.append(el("p", "No native route observed for this thermostat.", "meta"));
       if (d.model_blocks?.length) {
@@ -595,9 +604,9 @@ function configurationViews(d, native, view) {
       }
     }
     config.append(view.root);
-    return [["Configuration", [config]], ["Device info", [view.details]]];
+    return [["Configuration", [config]], pages, ["Device info", [view.details]]];
   }
-  const blocks = native.map(peer => blockSection(peer));
+  const blocks = native.map(peer => blockSection(peer, null, screens.get(peer.key)));
   const editor = d.controls.length ? [settingForm(d)] : [];
   const gateway = el("section", null, "gateway-settings");
   const settings = d.settings || {};
@@ -619,7 +628,7 @@ function configurationViews(d, native, view) {
     if (Object.keys(values || {}).length)
       gateway.append(el("h3", label), fieldDiagram(values, values === d.raw_settings));
   }
-  return [["Blocks", blocks], ["Gateway settings", [...editor, gateway]]];
+  return [["Blocks", blocks], pages, ["Gateway settings", [...editor, gateway]]];
 }
 async function deviceDetails(address) {
   try {
@@ -921,8 +930,10 @@ async function peerDetails(p) {
         }
       }),
     );
+    const screens = record.display_pages && new DevicePages(record.display_pages, p);
     const full = p.node != null ? deviceSections([
-      ["Blocks", [blockSection(p)]],
+      ["Blocks", [blockSection(p, null, screens)]],
+      ["Device pages", screens ? [screens.root] : []],
       ["Reported messages", [fieldDiagram(record.values || {})]],
       ["Traffic", [trafficPanel(p)]],
     ]) : fieldDiagram(record.values || {});

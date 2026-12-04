@@ -75,7 +75,7 @@ export class BlockList {
 }
 
 export class DeviceBlocks {
-  constructor(peer, refresh, onRows) {
+  constructor(peer, refresh, onRows, screens) {
     this.key = peer.key;
     this.url = "/api/peers/" + encodeURIComponent(peer.key) + "/blocks";
     this.root = make("section", "block-inspector");
@@ -106,11 +106,17 @@ export class DeviceBlocks {
     this.problem.setAttribute("role", "alert");
     this.empty = make("p", "meta", "Loading block reports…");
     this.list = new BlockList(onRows);
+    this.screens = screens;
+    if (screens) screens.blocks = this.list;
     this.root.append(head, this.bar, this.status, this.problem, this.empty, this.list.root);
     this.generation = 0;
   }
 
   update(peer, status, job, connected) {
+    if (this.screens && this.routeModel !== peer?.model) {
+      this.routeModel = peer?.model;
+      if (this.routeModel !== this.screens.template.model) this.screens.show(null);
+    }
     const available = connected && peer?.node && status.connection === "online" &&
       status.mode === "normal" && status.features?.includes("block_transfers");
     this.canRefresh = available && job?.phase !== "reading";
@@ -121,6 +127,7 @@ export class DeviceBlocks {
       if (this.version !== undefined) this.generation++;
       this.version = undefined;
       if (this.list.rows.size) this.list.show([]);
+      this.screens?.show(null);
       this.count.textContent = this.key;
       this.empty.hidden = false;
       this.empty.textContent = "Route no longer observed on this connection.";
@@ -154,7 +161,7 @@ export class DeviceBlocks {
     try {
       const response = await fetch(this.url);
       if (!response.ok) throw Error("Block reports unavailable.");
-      const {blocks} = await response.json();
+      const {blocks, display_pages} = await response.json();
       if (generation === this.generation && this.root.isConnected) {
         const reported = blocks.filter(b => b.payload_hex != null).length;
         this.count.textContent = [this.key, reported + " reported",
@@ -162,6 +169,7 @@ export class DeviceBlocks {
         this.empty.hidden = blocks.length !== 0;
         this.empty.textContent = "No block reports received.";
         this.list.show(blocks);
+        this.screens?.show(this.routeModel === display_pages?.model ? display_pages : null);
       }
     } catch (err) {
       if (generation === this.generation) {

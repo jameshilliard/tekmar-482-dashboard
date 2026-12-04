@@ -124,6 +124,13 @@ targets when available, humidity, demand and the active setback period.
 Native block rows keep their gateway settings labeled separately from decoded
 bytes. The sliders icon focuses the same control used in the header.
 
+**Device pages** maps documented front-panel menus to received tN4 blocks on
+the 402, 530, 532, 545, 553 and 654. Each section links to the corresponding
+page in the manufacturer's manual. A block reference opens the byte diagram
+for that route. Stored periods are shown separately; they are not the active
+setpoint. These are selected mappings, not a replica of every menu or a claim
+that an optional setting is enabled. Opening this view performs no bus I/O.
+
 Gray rows are model-specific read candidates, not confirmed features. **Not yet
 queried** means no report or completed dashboard read on this connection;
 **No reply** means a dashboard read completed without a report. A thermostat
