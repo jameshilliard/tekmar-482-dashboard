@@ -131,6 +131,17 @@ for that route. Stored periods are shown separately; they are not the active
 setpoint. These are selected mappings, not a replica of every menu or a claim
 that an optional setting is enabled. Opening this view performs no bus I/O.
 
+On a custom gateway in Normal mode, use the sliders icon beside a reported
+thermostat value to edit it. Review shows the route, period, and old and new
+values before you confirm. A target edit changes just that stored period;
+it does not switch the active schedule. Mode, heat, cool, floor, fan and
+humidity controls appear only where supported. On the 553, you can also
+change the heating schedule assignment; event count and cycle are editable
+only on the schedule owner. Sensor assignments, readings and incomplete or
+unanswered blocks stay read-only here. The dashboard checks the live
+identity and block before writing and reports the device's readback, not
+just a link acknowledgment.
+
 Gray rows are model-specific read candidates, not confirmed features. **Not yet
 queried** means no report or completed dashboard read on this connection;
 **No reply** means a dashboard read completed without a report. A thermostat

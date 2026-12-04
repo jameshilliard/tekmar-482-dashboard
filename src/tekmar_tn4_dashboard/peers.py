@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any, TypedDict
+from uuid import UUID, uuid4
 
 from tekmar_tn4 import (
     DeviceIdentity,
@@ -74,6 +75,7 @@ class SeenPeer:
 @dataclass(slots=True, kw_only=True)
 class Tn4Peer(SeenPeer):
     path: Tn4Path
+    owner: UUID = field(default_factory=uuid4)
     identity_attempts: int = 0
     identity_retry_at: float = 0.0
     identity: DeviceIdentity | None = None

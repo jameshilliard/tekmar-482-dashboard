@@ -578,7 +578,7 @@ function configurationViews(d, native, view) {
   const screens = new Map();
   if (d.display_pages) {
     for (const p of native) if (p.model === d.model)
-      screens.set(p.key, new DevicePages(d.display_pages, p));
+      screens.set(p.key, new DevicePages(d.display_pages, p, reviewPage));
     if (!screens.size) screens.set(null, new DevicePages(d.display_pages));
   }
   const pages = ["Device pages", [...screens.values()].map(screen => screen.root)];
@@ -930,7 +930,7 @@ async function peerDetails(p) {
         }
       }),
     );
-    const screens = record.display_pages && new DevicePages(record.display_pages, p);
+    const screens = record.display_pages && new DevicePages(record.display_pages, p, reviewPage);
     const full = p.node != null ? deviceSections([
       ["Blocks", [blockSection(p, null, screens)]],
       ["Device pages", screens ? [screens.root] : []],
@@ -1217,12 +1217,20 @@ function canRun(report) {
   }
   return true;
 }
-function review(payload) {
-  if (!canRun()) return;
-  pending = payload;
+function reviewPage(change, title, before, after, peer, valid, report) {
+  const preview = el("section", null, "setting-review");
+  preview.append(el("h3", title), el("strong", before + " → " + after),
+    el("small", "tekmar " + peer.model + " · Port " + peer.port + " · Subnet " + peer.subnet + " · Node " + peer.node));
+  review({name: "page-setting", apply: true, values: change}, {preview, valid, report});
+}
+function review(payload, {preview, valid, report} = {}) {
+  if (!canRun(report)) return;
+  pending = {payload, valid, report};
   const settings = { ...payload.values };
   delete settings.owner;
-  if (payload.name === "device-setting") {
+  if (preview) {
+    $("#review").replaceChildren(preview);
+  } else if (payload.name === "device-setting") {
     const {address, setting, setback, value} = settings, isMode = setting === "mode";
     const temp = ["heat", "cool", "floor", "target"].includes(setting);
     const period = Object.keys(catalog.setbacks).find(k => catalog.setbacks[k] === setback)?.toLowerCase();
@@ -1244,8 +1252,14 @@ $("#execute").onclick = () => {
   const request = pending;
   pending = null;
   $("#confirm").close();
-  if (request) runOperation({ ...request, confirmed: true });
+  if (!request) return;
+  if (request.valid && !request.valid()) {
+    request.report(null, "Setting is no longer current. Review the latest value.");
+    return;
+  }
+  runOperation({ ...request.payload, confirmed: true }, request.report);
 };
+$("#confirm").addEventListener("close", () => { if (!$("#confirm").open) pending = null; });
 async function runOperation(op, report = null) {
   if (!canRun(report)) return;
   busy = true;

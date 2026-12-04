@@ -29,7 +29,7 @@ tekmar-tn4-dashboard = "tekmar_tn4_dashboard.main:main"
 Repository = "https://github.com/jameshilliard/tekmar-tn4-dashboard"
 
 [tool.uv.sources]
-tekmar-tn4 = { git = "https://github.com/jameshilliard/tekmar-tn4.git", rev = "6ca8321952564f89eab7756c556e503490a9a51a" }
+tekmar-tn4 = { git = "https://github.com/jameshilliard/tekmar-tn4.git", rev = "bb0c00cabe046def352a68d63e6ffbeec4d59b4b" }
 
 [dependency-groups]
 dev = ["httpx", "ruff", "mypy", "pre-commit"]

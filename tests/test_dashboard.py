@@ -591,7 +591,13 @@ class ServerTests(unittest.TestCase):
                     ).status_code,
                     422,
                 )
-            for name in ("device-setting", "raw-send", "monitor", "trpc"):
+            for name in (
+                "device-setting",
+                "page-setting",
+                "raw-send",
+                "monitor",
+                "trpc",
+            ):
                 self.assertEqual(
                     client.post(url, json={"name": name}, headers=headers).status_code,
                     422,
@@ -604,6 +610,34 @@ class ServerTests(unittest.TestCase):
                 200,
             )
             action.assert_awaited_once_with("inventory-read", {}, False)
+
+    def test_page_setting_requires_confirmation_apply_and_live_block_support(
+        self,
+    ) -> None:
+        client, gw = self.make_client()
+        gw.client = AsyncMock(spec=TekmarTn4Client)
+        gw.feed.status.update(connection="online", features=["block_transfers"])
+        op = {"name": "page-setting", "values": {}}
+        url = "/api/operations"
+        with patch("tekmar_tn4_dashboard.gateway.BridgeManagement") as manager:
+            self.assertEqual(
+                client.post(url, json={**op, "apply": True}).status_code, 422
+            )
+            self.assertEqual(
+                client.post(url, json={**op, "confirmed": True}).status_code, 422
+            )
+            op.update(confirmed=True, apply=True)
+            self.assertEqual(
+                client.post(url, json=op).status_code, 422
+            )  # Missing fields.
+            gw.mode = "raw"
+            self.assertEqual(client.post(url, json=op).status_code, 422)
+            gw.mode = "normal"
+            gw.feed.status["features"] = []
+            self.assertEqual(client.post(url, json=op).status_code, 422)
+            gw.feed.status["connection"] = "offline"
+            self.assertEqual(client.post(url, json=op).status_code, 409)
+            manager.assert_not_called()
 
     def test_structured_tool_descriptors_include_subcommands_and_known_registers(
         self,

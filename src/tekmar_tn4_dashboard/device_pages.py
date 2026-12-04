@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TypedDict
 
+from tekmar_tn4 import BridgeManagement
 from tekmar_tn4.protocol.tn4.payloads.layouts import SnowmeltBlock
 from tekmar_tn4.protocol.tn4.payloads.sensors import ROOM_STATS, SETUP, SensorRole
 from tekmar_tn4.protocol.tn4.payloads.thermostat import (
@@ -13,6 +14,8 @@ from tekmar_tn4.protocol.tn4.payloads.thermostat import (
     ThermostatTarget,
 )
 
+from .feed import Feed
+from .page_settings import PageChange, PageControl, PageSettings, apply_page_change
 from .peers import Tn4Peer
 
 _MANUAL = "https://www.watts.com/dfsmedia/0533dbba17714b1ab581ab07a4cbb521/"
@@ -39,6 +42,7 @@ class ScreenItem(TypedDict):
     block: int
     values: dict[str, str]
     state: str
+    control: PageControl | None
 
 
 class ScreenMenu(TypedDict):
@@ -49,6 +53,7 @@ class ScreenMenu(TypedDict):
 
 class ScreenGuide(TypedDict):
     model: str
+    owner: str | None
     manual: str
     menus: list[ScreenMenu]
 
@@ -317,6 +322,9 @@ def display_pages(model: str | None, peer: Tn4Peer | None = None) -> ScreenGuide
     if not model or (guide := _GUIDES.get(model)) is None:
         return None
     source = peer if peer and peer.model == model else None
+    settings = (
+        PageSettings(source) if source and source.family == "thermostat" else None
+    )
     manual, menus = guide
     pages: list[ScreenMenu] = []
     decoded: dict[int, dict[str, str | int | float]] = {}
@@ -349,7 +357,30 @@ def display_pages(model: str | None, peer: Tn4Peer | None = None) -> ScreenGuide
                     "block": int(item.block),
                     "values": values,
                     "state": state,
+                    "control": settings.control(item.block, item.field)
+                    if settings and values and not missed
+                    else None,
                 }
             )
         pages.append({"name": menu.name, "page": menu.page, "items": items})
-    return {"model": model, "manual": _MANUAL + manual, "menus": pages}
+    return {
+        "model": model,
+        "owner": source.owner.hex if source else None,
+        "manual": _MANUAL + manual,
+        "menus": pages,
+    }
+
+
+async def edit_page(feed: Feed, link: BridgeManagement, change: PageChange) -> str:
+    peer = feed.tn4_peer(change.peer)
+    if not peer or peer.owner.hex != change.owner or not peer.identity:
+        raise ValueError("Device route changed; reopen the thermostat")
+    guide = display_pages(peer.model, peer)
+    for menu in guide["menus"] if guide else ():
+        for item in menu["items"]:
+            control = item["control"]
+            if control and control["setting"] == change.setting:
+                return await apply_page_change(
+                    feed, link, peer, item["block"], control, change
+                )
+    raise ValueError("Setting is no longer editable on this thermostat")

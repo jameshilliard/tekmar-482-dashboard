@@ -119,6 +119,7 @@ export class DeviceBlocks {
     }
     const available = connected && peer?.node && status.connection === "online" &&
       status.mode === "normal" && status.features?.includes("block_transfers");
+    this.screens?.setAvailable(Boolean(available && peer.model === this.screens.template.model));
     this.canRefresh = available && job?.phase !== "reading";
     this.button.title = available ? "Read configuration blocks from this device" :
       "Requires a connected Normal-mode gateway and an observed native route";
@@ -173,6 +174,7 @@ export class DeviceBlocks {
       }
     } catch (err) {
       if (generation === this.generation) {
+        this.screens?.show(null);
         this.empty.hidden = false;
         this.empty.textContent = err.message;
       }

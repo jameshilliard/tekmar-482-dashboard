@@ -378,6 +378,7 @@ def create_app(
                 "inventory-read",
                 "refresh-blocks",
                 "device-setting",
+                "page-setting",
             }:
                 result = await live().action(op.name, op.values, op.apply)
             else:

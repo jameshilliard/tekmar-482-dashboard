@@ -17,8 +17,13 @@ from tekmar_tn4 import (
     FrameCounts,
     GatewayEndpoint,
     NativeBlockBatch,
+    NativeWriteResult,
+    NativeWriteStatus,
     Packet,
+    TargetSlot,
     TekmarTn4Client,
+    ThermostatTarget,
+    ThermostatTargetChange,
     Tn4Address,
     Tn4BlockQuery,
     Tn4Frame,
@@ -117,7 +122,7 @@ def main() -> None:
                 Tn4Frame(1, 1, Tn4Message(0x2E7, path, bytes.fromhex(data)).to_bytes())
                 for data in (
                     "00003f a08f01 9e0400",
-                    "050003 2f25",
+                    "050003 2f25 353638",
                     "100001 2f",
                     "380007 022f30",
                     "380007 043031",
@@ -127,6 +132,11 @@ def main() -> None:
             ]
             for frame in reports:
                 feed.observe(frame)
+            peer_only = Tn4Address(0x33, 9)
+            for payload in (reports[0].message.payload, bytes.fromhex("030007 010401")):
+                peer_key = feed.observe(
+                    Tn4Frame(0, 1, Tn4Message(0x2E7, peer_only, payload).to_bytes())
+                )
             feed.inventory[address] = {
                 "key": f"tha:{address}",
                 "address": address,
@@ -236,6 +246,23 @@ def main() -> None:
                 manager.return_value.read_block_group.side_effect = partial(
                     read, feed, address, reports[0], calls, release
                 )
+                before = reports[1]
+                after = Tn4Frame(
+                    1,
+                    8,
+                    Tn4Message(
+                        0x2E7, path, bytes.fromhex("050003 2f26 353638")
+                    ).to_bytes(),
+                )
+                writer = manager.return_value.write_thermostat_target
+                writer.return_value = NativeWriteResult(
+                    NativeWriteStatus.CONFIRMED,
+                    before,
+                    after.message,
+                    readback=NativeBlockBatch(
+                        1, Tn4BlockQuery(path, 5), TxResult(1, TxStatus.ACK), (after,)
+                    ),
+                )
                 page = browser.new_page(viewport={"width": width, "height": height})
                 errors = []
                 page.on(
@@ -341,10 +368,59 @@ def main() -> None:
                         guide.get_by_role("heading", name="Adjust", exact=True)
                     ).to_be_focused()
                     assert guide.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+                    edit = heat.get_by_role(
+                        "button", name="Edit Set heat room · Unoccupied", exact=True
+                    )
+                    edit.click()
+                    form = heat.get_by_role(
+                        "form", name="Edit Set heat room · Unoccupied"
+                    )
+                    expect(form.locator("output")).to_have_text("18.5 °C / 65.3 °F")
+                    expect(
+                        form.get_by_role("button", name="Review change")
+                    ).to_be_disabled()
+                    form.get_by_role(
+                        "button", name="Increase Set heat room · Unoccupied"
+                    ).click()
+                    expect(form.locator("output")).to_have_text("19 °C / 66.2 °F")
+                    form.get_by_role("button", name="Review change").click()
+                    confirm = page.locator("#confirm")
+                    expect(confirm).to_contain_text(
+                        "18.5 °C / 65.3 °F → 19 °C / 66.2 °F"
+                    )
+                    expect(confirm).to_contain_text("Port 1 · Subnet 19 · Node 3")
+                    confirm.get_by_role(
+                        "button", name="Cancel", exact=True
+                    ).last.click()
+                    expect(form).to_be_visible()
+                    writer.assert_not_awaited()
+                    assert not calls and len(loads) == 1
                     if args.screenshots:
+                        form.scroll_into_view_if_needed()
                         page.screenshot(
                             path=args.screenshots / f"device-pages-{width}.png"
                         )
+                    form.get_by_role("button", name="Review change").click()
+                    confirm.get_by_role("button", name="Confirm and run").click()
+                    expect(
+                        guide.get_by_role("status", exact=True).first
+                    ).to_contain_text("Device confirmed")
+                    expect(
+                        heat.locator("dd").filter(has_text="66.2 °F / 19.0 °C")
+                    ).to_be_visible()
+                    writer.assert_awaited_once()
+                    assert writer.await_args.args == (
+                        1,
+                        path,
+                        ThermostatTargetChange(
+                            ThermostatTarget.HEAT, TargetSlot.UNOCCUPIED, 19
+                        ),
+                    )
+                    assert (
+                        writer.await_args.kwargs["expected_report"] is before
+                        and not writer.await_args.kwargs["preview"]
+                    )
+                    reports[1] = after
                     heat.get_by_role(
                         "button", name="View tN4 block 0x05 for Set heat room"
                     ).click()
@@ -437,7 +513,7 @@ def main() -> None:
                     assert rows.evaluate_all(
                         "els => els.every(e => e.scrollWidth <= e.clientWidth + 1)"
                     )
-                    assert len(loads) == 1 and not calls
+                    assert len(loads) == 2 and not calls
                     config.get_by_role("button", name="Adjust fan percentage").click()
                     expect(target.get_by_label("Setting", exact=True)).to_have_value(
                         "fan"
@@ -566,6 +642,7 @@ def main() -> None:
                     modal.get_by_role("button", name="Device pages", exact=True).click()
                     expect(guide).to_contain_text("No confirmed tN4 source")
                     expect(guide.locator('[data-observed="true"]')).to_have_count(0)
+                    expect(guide.locator("button.screen-tool")).to_have_count(0)
                     modal.get_by_role(
                         "button", name="Configuration", exact=True
                     ).click()
@@ -632,6 +709,22 @@ def main() -> None:
                         "count", ignore_case=True
                     )
                     inventory.assert_awaited_once()
+                    page.locator(f'[data-device="{peer_key}"] button').first.click()
+                    modal.get_by_role("button", name="Device pages", exact=True).click()
+                    guide.get_by_role("button", name="Edit Mode", exact=True).click()
+                    form = guide.get_by_role("form", name="Edit Mode", exact=True)
+                    mode_select = form.get_by_role("combobox", name="Mode")
+                    expect(mode_select).to_have_value("1")
+                    expect(mode_select.locator("option")).to_have_text(
+                        ["Heat", "Off", "Vent"]
+                    )
+                    mode_select.select_option("0")
+                    form.get_by_role("button", name="Review change").click()
+                    expect(confirm).to_contain_text("Heat → Off")
+                    confirm.get_by_role(
+                        "button", name="Cancel", exact=True
+                    ).last.click()
+                    manager.return_value.write_thermostat_mode.assert_not_awaited()
                     assert not errors, errors
                     print(
                         f"{width}x{height}: inline settings, candidate rows, live updates, write review and route fallbacks passed"
