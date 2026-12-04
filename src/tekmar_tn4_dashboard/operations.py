@@ -8,8 +8,8 @@ from collections.abc import Sequence
 from io import StringIO
 from typing import Any, Never
 
-from tekmar_tn4 import GatewayEndpoint
-from tekmar_tn4.cli import build_parser, run
+from tekmar_tn4 import BridgeManagement, GatewayEndpoint, TekmarTn4Client
+from tekmar_tn4.cli import build_parser, run, run_gateway_command
 
 # New client commands must be classified before becoming available to a browser.
 GROUPS = {
@@ -201,9 +201,18 @@ def display_result(output: str) -> object:
             return output
 
 
-async def execute(args: argparse.Namespace) -> object:
+async def execute(
+    args: argparse.Namespace, *, normal_client: TekmarTn4Client | None = None
+) -> object:
     out = Output()
-    code = await run(args, stdout=out)
+    code = await run(args, stdout=out, normal_client=normal_client)
     if code:
         raise RuntimeError(f"Client operation returned {code}: {out.getvalue()}")
     return display_result(out.getvalue().strip())
+
+
+async def gateway_command(
+    args: argparse.Namespace, management: BridgeManagement
+) -> object:
+    result = await run_gateway_command(args, management)
+    return display_result(json.dumps(result)) if result is not None else ""

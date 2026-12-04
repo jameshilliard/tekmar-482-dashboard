@@ -290,8 +290,12 @@ device parameters. A failed scan retries with capped backoff; a successful
 scan waits for topology changes. A thermostat address move retires controls
 at both addresses until rediscovery. Setting confirmations are bound to the
 discovered owner, so reopen an old form after a move or reconnect.
-Review and confirm a control operation before it is sent. Some exclusive
-client tools briefly suspend capture. Raw frames,
+Review and confirm a control operation before it is sent. In Normal mode,
+inspections and device controls use the open connection without interrupting
+recording or disconnecting compatibility clients. Discovery, dumps and water
+reads follow the existing trace; enable the requested ports in monitoring
+first. Firmware updates, Raw diagnostics and explicit mode changes still
+need exclusive access. Raw frames,
 register edits and schedules use value pickers instead of text commands.
 Raw payload length is calculated from the selected bytes. Firmware updates
 require a client installed from a firmware-bearing source

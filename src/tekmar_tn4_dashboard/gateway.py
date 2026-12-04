@@ -31,6 +31,7 @@ from tekmar_tn4 import (
     TrpcPacket,
     TrpcService,
 )
+from tekmar_tn4.cli import GATEWAY_COMMANDS, supports_normal_session
 from tekmar_tn4.wire_trace import observe_bridge_packets
 
 from . import operations
@@ -44,6 +45,7 @@ from .identity import identify_sources
 from .presentation import data
 
 _LINK_CHECK_INTERVAL = 15
+_OPERATION_TIMEOUT = 300
 
 
 class Gateway(FrameRenderer):
@@ -423,6 +425,16 @@ class Gateway(FrameRenderer):
         if self.lock.locked():
             raise RuntimeError("Another operation is in progress")
         async with self.lock:
+            if self.mode == "raw" and name in GATEWAY_COMMANDS:
+                if self.raw is None:
+                    raise RuntimeError("Raw gateway is not connected")
+                async with asyncio.timeout(_OPERATION_TIMEOUT):
+                    return await operations.gateway_command(parsed, self.raw.management)
+            if self.mode == "normal" and supports_normal_session(parsed):
+                if self.client is None:
+                    raise RuntimeError("Normal gateway is not connected")
+                async with asyncio.timeout(_OPERATION_TIMEOUT):
+                    return await operations.execute(parsed, normal_client=self.client)
             await self.stop()
             self.feed.state(
                 "Capture paused for operation", connection="busy", operation=name
@@ -431,7 +443,7 @@ class Gateway(FrameRenderer):
                 with observe_bridge_packets(
                     lambda p, tx, literal: self._wire(p, tx, literal_header=literal)
                 ):
-                    async with asyncio.timeout(300):
+                    async with asyncio.timeout(_OPERATION_TIMEOUT):
                         return await operations.execute(parsed)
             finally:
                 self.feed.state(

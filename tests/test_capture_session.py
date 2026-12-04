@@ -15,6 +15,7 @@ from tekmar_tn4 import (
     GatewayEndpoint,
     NullTransport,
     Packet,
+    PanelState,
     TekmarTn4Client,
 )
 from tekmar_tn4.normal_trace import NormalTraceState
@@ -38,6 +39,59 @@ def application(features):
 
 
 class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_raw_panel_read_uses_the_active_stream(self):
+        gateway = Gateway(ENDPOINT, mode="raw")
+        gateway.raw = Mock()
+        panel = PanelState(0, 0, 2**60, 0, 0, 0, False)
+        gateway.raw.management.panel = AsyncMock(return_value=panel)
+        with patch.object(
+            gateway, "stop", side_effect=AssertionError("capture interrupted")
+        ):
+            result = await gateway.command("panel", [], False)
+        self.assertEqual(result["test_presses"], str(2**60))
+        gateway.raw.management.panel.assert_awaited_once_with()
+
+    async def test_panel_read_preserves_capture_and_compatibility_socket(self):
+        gateway = Gateway(ENDPOINT, compat_port=0)
+
+        class Device(NullTransport):
+            async def write_packet(self, packet):
+                panel = bytes.fromhex("0107f04b54")
+                version = bytes.fromhex("01870100000000")
+                payload = {panel: bytes(36), version: bytes.fromhex("0600")}[
+                    packet.data
+                ]
+                self.queue_packet(Packet(6, b"\x04" + packet.data[1:5] + payload))
+
+        async with TekmarTn4Client(Device()) as client, asyncio.timeout(3):
+            gateway.client = client
+            await gateway.compat.start()
+            self.addAsyncCleanup(gateway.compat.stop)
+            with (
+                gateway.compat.attach(client),
+                patch.object(
+                    gateway, "stop", side_effect=AssertionError("capture interrupted")
+                ),
+                patch(
+                    "tekmar_tn4.cli.open_gateway",
+                    side_effect=AssertionError("second connection"),
+                ),
+            ):
+                reader, writer = await asyncio.open_connection(
+                    "127.0.0.1", gateway.compat.snapshot()["port"]
+                )
+                try:
+                    panel = await gateway.command("panel", [], False)
+                    self.assertIs(panel["testing"], False)
+                    writer.write(b"0601870100000000\n")
+                    await writer.drain()
+                    self.assertEqual(
+                        (await reader.readline()).strip().upper(), b"0604870100000600"
+                    )
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+
     async def test_normal_capture_is_rearmed_on_an_open_link_after_reset(self):
         gateway = Gateway(ENDPOINT, errors=False)
         app = application(BridgeFeature.NORMAL_TRACE)
