@@ -1075,6 +1075,9 @@ function renderDiagnostics() {
     ...(st.block_cache ? [
       ["Device block cache", number(st.block_cache.used) + " / " +
         number(st.block_cache.capacity) + " slots"],
+      ["Block payload storage", number(st.block_cache.payload_used) + " / " +
+        number(st.block_cache.payload_capacity) + " bytes"],
+      ["Endpoints with confirmed alternate paths", number(st.block_cache.alias_groups)],
       ["Cache observations", number(st.block_cache.read_discoveries) +
         " changes found by reads · " + number(st.block_cache.missed_reports) +
         " reports not cached"],

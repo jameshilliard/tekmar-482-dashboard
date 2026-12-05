@@ -120,8 +120,9 @@ def diagnostics_server(feed: Feed, pins: FramePins | None = None) -> MCPServer:
 
         archive_only has no live gateway. Check recorder drops/errors and retained
         time bounds before interpreting missing traffic; use bus_timeline for gaps.
-        gateway.block_cache, when present, is the last sampled MCU directory and
-        recent read-discovered slot differences. Compare their block, route and
+        gateway.block_cache, when present, samples both slot and payload-byte usage.
+        alias_groups counts endpoints with confirmed alternate paths, not devices.
+        Compare recent read-discovered slot differences by block, route and
         gateway_ms with traces; differences are not proof of silent setting edits.
         This tool reads dashboard memory and sends no gateway or field-bus requests.
         """
