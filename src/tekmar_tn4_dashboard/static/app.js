@@ -1041,6 +1041,29 @@ function renderClients(c) {
 function renderDiagnostics() {
   const st = state.status,
     facts = $("#facts");
+  $("#device-presence").hidden = !st.presence;
+  if (st.presence) {
+    const rows = st.presence_devices || [];
+    $("#presence-total").textContent = rows.length === 1 ? "1 source" : rows.length + " sources";
+    $("#presence-rows").replaceChildren(...rows.map(p => {
+      const tr = el("tr");
+      const elapsed = Math.max(0,Math.floor(Date.now()/1000 - p.last_heard_at));
+      const age = elapsed < 60 ? elapsed + " s ago" : elapsed < 3600
+        ? Math.floor(elapsed/60) + " min ago" : Math.floor(elapsed/3600) + " h ago";
+      const time = el("td",age);
+      time.title = new Date(p.last_heard_at*1000).toLocaleString();
+      const history = el("td",p.change === "returned" ? "Heard again" :
+        p.prior_address_at != null ? "Previously recorded" :
+        p.change === "new" ? "New this session" : "Seen by gateway");
+      if (p.prior_address_at != null) history.title = "Address recorded " +
+        new Date(p.prior_address_at*1000).toLocaleString();
+      const source = el("th", [p.model && "tekmar " + p.model, p.software_version, p.key]
+        .filter(Boolean).join(" · "));
+      source.scope = "row";
+      tr.append(source, el("td",p.ports.join(", ")),time,history);
+      return tr;
+    }));
+  }
   if (st.connection === "online") {
     const settings = JSON.stringify([
       st.mode,
@@ -1081,6 +1104,12 @@ function renderDiagnostics() {
       ["Cache observations", number(st.block_cache.read_discoveries) +
         " changes found by reads · " + number(st.block_cache.missed_reports) +
         " reports not cached"],
+    ] : []),
+    ...(st.presence ? [
+      ["Cache reclaimed", number(st.presence.evicted_rows) + " rows in " +
+        number(st.presence.cache_evictions) + " reclamations"],
+      ["Presence directory", number(st.presence.used) + " / " + number(st.presence.capacity) +
+        " sources · " + number(st.presence.untracked_rx) + " RX not tracked"],
     ] : []),
     ["Capabilities", (st.features || []).map(tidy).join(", ")],
   ]) {

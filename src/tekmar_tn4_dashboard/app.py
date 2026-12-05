@@ -142,6 +142,7 @@ def create_app(
         async with AsyncExitStack() as stack:
             if frame_log is not None:
                 await stack.enter_async_context(frame_log)
+                feed.presence.prior = await frame_log.previous_sources()
             if mcp is not None:
                 await stack.enter_async_context(mcp.session_manager.run())
             if gateway is None:

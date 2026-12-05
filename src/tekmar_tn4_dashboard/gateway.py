@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Coroutine
 from contextlib import AsyncExitStack, suppress
 from functools import partial
@@ -22,6 +23,7 @@ from tekmar_tn4 import (
     FirmwareTarget,
     GatewayEndpoint,
     NormalTrace,
+    PresenceSnapshot,
     ProtocolError,
     StockFirmwareError,
     TekmarTn4Client,
@@ -42,7 +44,6 @@ from .devices import Inventory
 from .feed import Feed, Row
 from .firmware_watch import managed_gateway
 from .frame_renderer import FrameRenderer
-from .identity import identify_sources
 from .page_settings import PageChange
 from .presentation import data
 
@@ -248,6 +249,8 @@ class Gateway(FrameRenderer):
                 raise ConnectionError(reason)
             if "block_cache" in self.feed.status:
                 await self._cache_stats(manager)
+            if "presence" in self.feed.status:
+                self.feed.status["presence"] = data(await manager.presence.stats())
 
     async def _cache_stats(self, manager: BridgeManagement) -> None:
         """Refresh MCU evidence, never send a query to a field device."""
@@ -272,6 +275,15 @@ class Gateway(FrameRenderer):
                 if "block_cache" not in self.feed.status:
                     await self._cache_stats(manager)
         raise ConnectionError("Gateway block cache stream ended")
+
+    async def _presence_updates(self, manager: BridgeManagement) -> None:
+        async with manager.watch_presence() as updates:
+            async for update in updates:
+                self.feed.presence.apply(update, time.time())
+                if isinstance(update, PresenceSnapshot):
+                    self.feed.status["presence"] = data(update.stats)
+                self.feed.wake()
+        raise ConnectionError("Gateway presence stream ended")
 
     async def _normal(
         self, stack: AsyncExitStack, client: TekmarTn4Client, flags: BridgeFeature
@@ -306,16 +318,14 @@ class Gateway(FrameRenderer):
             )
         )
         async with asyncio.TaskGroup() as tasks:
+            presence = (
+                tasks.create_task(self._presence_updates(manager))
+                if flags & BridgeFeature.NORMAL_PRESENCE
+                else None
+            )
             cache = (
                 tasks.create_task(self._cache_updates(manager))
                 if flags & BridgeFeature.NORMAL_BLOCK_CACHE
-                else None
-            )
-            identify = (
-                tasks.create_task(
-                    identify_sources(self.feed, manager, self.trace_ports)
-                )
-                if has_trace and flags & BridgeFeature.NORMAL_IDENTITY
                 else None
             )
             self.scan = tasks.create_task(self.inventory.watch(client))
@@ -332,14 +342,14 @@ class Gateway(FrameRenderer):
                     traced=has_trace,
                 )
             finally:
+                if presence:
+                    presence.cancel()
                 if cache:
                     cache.cancel()
                 self.scan.cancel()
                 self.scan = None
                 if stock_link:
                     stock_link.cancel()
-                if identify is not None:
-                    identify.cancel()
 
     def _observe_alert(self, message: TrpcPacket, command: TrpcCommand | None) -> None:
         reading = AlertInputReading.from_message(message)

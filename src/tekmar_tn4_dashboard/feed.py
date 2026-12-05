@@ -11,6 +11,7 @@ from tekmar_tn4 import (
     BlockCacheSnapshot,
     CachedBlock,
     CaptureGap,
+    DeviceIdentity,
     GatewayTraceGap,
     Tn4Frame,
     Tn4Message,
@@ -26,6 +27,7 @@ from .endpoints import tn4_key
 from .frame_log import FrameLog
 from .history import History
 from .peers import BlockSample, Peer, Tn4Peer, TrpcPeer
+from .presence import PresenceView
 
 Row = dict[str, Any]
 HISTORY = 1200
@@ -62,6 +64,7 @@ class Feed:
         self.bins: list[deque[tuple[int, int]]] = []
         self.set_ports(range(5))
         self.counters: dict[str, Row] = {}
+        self.presence = PresenceView()
         self.reset_sources()
 
     def set_ports(self, ports: range) -> None:
@@ -75,6 +78,8 @@ class Feed:
     def reset_sources(self) -> None:
         self.retained: dict[Tn4Path, dict[BlockKey, Tn4Message]] = {}
         self.status.pop("block_cache", None)
+        self.status.pop("presence", None)
+        self.presence.clear()
         self.block_refresh = None
         self.inventory: dict[int, Row] = {}
         self.peers: dict[str, Peer] = {}
@@ -172,9 +177,19 @@ class Feed:
             else peer.details()
         )
 
+    def _presence_identity(self, path: Tn4Path) -> DeviceIdentity | None:
+        block = self.retained.get(path, {}).get((0, None))
+        return DeviceIdentity.from_report(
+            block.identity_block if block else None, self.tn4_state.identity(path)
+        )
+
+    def presence_records(self) -> list[dict[str, object]]:
+        return self.presence.records(self._presence_identity)
+
     def observe(self, frame: Tn4Frame) -> str:
         path = Tn4Path.from_frame(frame)
         key = tn4_key(path.port, path.subnet, path.node)
+        self.presence.heard(key, time.time())
         changes = self.tn4_state.observe(frame)
         peer = self.tn4_peer(key)
         if peer is None:
@@ -296,6 +311,7 @@ class Feed:
             else 0,
             "status": {
                 **self.status,
+                "presence_devices": self.presence_records(),
                 "frame_log": self.frame_log.status()
                 if self.frame_log
                 else {"enabled": False},

@@ -145,6 +145,7 @@ def diagnostics_server(feed: Feed, pins: FramePins | None = None) -> MCPServer:
             "panel",
             "alert_inputs",
             "block_cache",
+            "presence",
         )
         return {
             "gateway": {k: feed.status[k] for k in keys if k in feed.status},
@@ -156,6 +157,33 @@ def diagnostics_server(feed: Feed, pins: FramePins | None = None) -> MCPServer:
             "frame_log": feed.frame_log.status()
             if feed.frame_log
             else {"enabled": False},
+        }
+
+    @mcp.tool(
+        title="Check last-heard devices and confirmed routes", annotations=_READ_ONLY
+    )
+    async def device_presence(
+        after_key: DeviceKey | None = None, limit: PageSize = 32
+    ) -> Row:
+        """Read the dashboard's MCU presence snapshot. No bus or gateway requests.
+
+        Results are logical source addresses, not TX targets or inferred devices.
+        last_heard_at is Unix time for confirmed RX on any listed port. Quiet is
+        not disconnected. prior_address_at is evidence at that address in an earlier
+        retained capture, not a serial-number match. Page using next_after_key.
+        A reconnect or route change may replace the membership between calls.
+        """
+        records = [
+            r
+            for r in feed.presence_records()
+            if str(r["key"]) > (after_key or "").upper()
+        ]
+        return {
+            "available": "presence" in feed.status,
+            "devices": records[:limit],
+            "next_after_key": records[limit - 1]["key"]
+            if len(records) > limit
+            else None,
         }
 
     @mcp.tool(title="Locate bus activity and capture gaps", annotations=_READ_ONLY)

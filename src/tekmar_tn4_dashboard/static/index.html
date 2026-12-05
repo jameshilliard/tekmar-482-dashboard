@@ -313,6 +313,13 @@
         <section id="diagnostics" hidden>
           <div class="section-head"><h2>Gateway status</h2></div>
           <dl class="facts" id="facts"></dl>
+          <section id="device-presence" hidden>
+            <div class="section-head"><h3>Device presence</h3><span class="meta" id="presence-total"></span></div>
+            <div class="table-scroll"><table><thead><tr>
+              <th scope="col">Source</th><th scope="col">Receive buses</th>
+              <th scope="col">Last confirmed RX</th><th scope="col">History</th>
+            </tr></thead><tbody id="presence-rows"></tbody></table></div>
+          </section>
           <div id="traffic-totals"></div>
           <form id="monitor-config" class="work-form" data-live-only>
             <h2>Capture configuration</h2>

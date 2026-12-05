@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import re
 import threading
+import time
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,6 +14,7 @@ from check_trace_ui import check_trace_layout
 from check_viewfinder_ui import serve
 from playwright.sync_api import expect, sync_playwright
 from tekmar_tn4 import (
+    DevicePresence,
     DeviceTraffic,
     FrameCounts,
     GatewayEndpoint,
@@ -20,6 +22,8 @@ from tekmar_tn4 import (
     NativeWriteResult,
     NativeWriteStatus,
     Packet,
+    PresenceSnapshot,
+    PresenceStats,
     TargetSlot,
     TekmarTn4Client,
     ThermostatTarget,
@@ -114,6 +118,20 @@ def main() -> None:
             gateway.client = AsyncMock(spec=TekmarTn4Client)
             path = Tn4Address(0x13, 3)
             native_path = Tn4Path(1, path.subnet, path.node)
+            presence = PresenceStats(124, 1, 1, 10, 0, 2, 7, True)
+            feed.status["presence"] = {
+                "used": 1,
+                "capacity": 124,
+                "cache_evictions": 2,
+                "evicted_rows": 7,
+                "untracked_rx": 0,
+            }
+            feed.presence.apply(
+                PresenceSnapshot(
+                    presence, (DevicePresence(native_path, frozenset((1, 2)), 4),)
+                ),
+                time.time(),
+            )
             counts = DeviceTraffic(native_path, FrameCounts(2**64 - 1, 0, 0, 0))
             counters = AsyncMock(spec=TrafficCounters)
             counters.device.side_effect = [counts, None, TimeoutError(), counts]
@@ -289,6 +307,21 @@ def main() -> None:
                 )
                 try:
                     page.goto(url)
+                    page.locator('[data-page="diagnostics"]').click()
+                    presence_row = page.locator("#presence-rows tr")
+                    expect(page.locator("#presence-total")).to_have_text("1 source")
+                    expect(presence_row).to_have_count(1)
+                    expect(presence_row).to_contain_text("1:13:03")
+                    expect(presence_row).to_contain_text("1, 2")
+                    expect(presence_row).to_contain_text("ago")
+                    expect(page.locator("#facts")).to_contain_text(
+                        "7 rows in 2 reclamations"
+                    )
+                    if args.screenshots:
+                        page.locator("#device-presence").screenshot(
+                            path=args.screenshots / f"presence-{width}.png"
+                        )
+                    page.locator('[data-page="monitor"]').click()
                     check_trace_layout(page)
                     rx = page.locator(f'#trace-tn4 tr[data-seq="{rx_seq}"]')
                     expect(rx.locator(".endpoint-links")).to_contain_text("from 52:1C")

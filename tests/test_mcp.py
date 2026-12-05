@@ -168,6 +168,7 @@ class McpHttpTests(unittest.TestCase):
                 "trace_search",
                 "trace_frame",
                 "list_devices",
+                "device_presence",
                 "device_state",
                 "gateway_errors",
                 "archive_search",

@@ -266,6 +266,20 @@ class FrameLog:
             return dict(row)
         return None
 
+    async def previous_sources(self) -> dict[str, float]:
+        """Earliest retained peer RX at an address, excluding the current capture."""
+        async with self._reader() as db:
+            rows = await db.execute_fetchall(
+                """
+                SELECT json_extract(record,'$.endpoints.from[0]') AS source, MIN(at)
+                FROM frames WHERE layer='tn4' AND json_extract(record,'$.direction')='rx'
+                AND coalesce(json_extract(record,'$.local_echo'),0)=0
+                AND json_extract(record,'$.run_id') IS NOT ? AND source IS NOT NULL
+                GROUP BY source""",
+                (self.run_id,),
+            )
+        return {str(key): float(at) for key, at in rows}
+
     async def page(
         self,
         query: FrameRange,

@@ -206,6 +206,7 @@ settings, or update firmware.
 | `trace_search` | Filter and page through tN4, tRPC and diagnostic records by time, port, device, or message. |
 | `trace_frame` | Retrieve one record's decoded fields, endpoints and hex. Request the wire diagram separately for recent frames. |
 | `list_devices` / `device_state` | Inspect observed sources, cached readings, identities and reported configuration. |
+| `device_presence` | List last confirmed peer RX, known model, confirmed receive buses and earlier recorded addresses without polling devices. The same directory is under Diagnostics. |
 | `gateway_errors` | Read cached 64-bit firmware error totals, distinct from observed event counts. |
 | `archive_search` | Find durable frame IDs by capture time, port, layer, native message or original verdict. |
 | `archive_frame` | Inspect one archived frame's raw bytes and compare the original fields to a fresh decode. |

@@ -80,8 +80,6 @@ class SeenPeer:
 class Tn4Peer(SeenPeer):
     path: Tn4Path
     owner: UUID = field(default_factory=uuid4)
-    identity_attempts: int = 0
-    identity_retry_at: float = 0.0
     identity: DeviceIdentity | None = None
     family: str | None = None
     calling: bool | None = None
